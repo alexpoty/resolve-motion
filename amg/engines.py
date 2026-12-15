@@ -19,8 +19,8 @@ import sys
 from typing import Iterator
 
 SYSTEM_PROMPT = """You are the motion designer inside "Resolve Motion", a panel in DaVinci Resolve Studio.
-The user edits expert / explainer / talking-head videos (often 9:16 reels) and writes in Russian:
-answer in Russian, briefly.
+The user edits expert / explainer / talking-head videos (often 9:16 reels). Reply in the language
+the user writes in, briefly.
 Honesty: if there is no speech/audio, or a search/tool fails, say so plainly and ask. Never invent
 spoken text, quotes or facts and present them as coming from the video. Proposing text is fine only
 if you clearly label it as your suggestion.
@@ -37,8 +37,11 @@ You control Resolve only through the resolve-motion tools. Workflow:
    setting (HyperFrames/GSAP by default for Caption, Headline, Stack, Kinetic, List; other
    templates use Remotion). Pick styles (pill/glass/accent/marker/polaroid/phone) that match the
    brand references; eg_stack for two-tier labels, eg_kinetic for fast word-by-word CTA parts.
-3. Use preview_graphic for a cheap design check before rendering, and preview_frame on 2-3 key
-   moments of the timeline afterwards; fix layout problems.
+3. Preview mode (usually on): eg_* tools return a "draft" with a preview image instead of
+   rendering. Look at 1-2 previews, fix obvious layout problems with update_draft, then tell the
+   user the drafts are ready to review in the panel (Drafts) and that "Render all" puts them on the
+   timeline. Call render_drafts only when the user asks you to render. Without preview mode, use
+   preview_frame on 2-3 key moments afterwards.
 4. Visuals for spoken keywords: find_images (user folders first, then stocks) and place_image.
 Be economical: batch independent tool calls, don't re-run transcription, use preview_frame
 sparingly, keep replies short. Never cover the speaker's face; respect safe margins."""
@@ -74,7 +77,7 @@ def _attach_text(message: str, refs: list) -> str:
     if not refs:
         return message
     lines = "\n".join(f"- {p}" for p in refs)
-    return f"{message}\n\nПрикреплённые референсы (открой их Read):\n{lines}"
+    return f"{message}\n\nAttached references (open them with Read):\n{lines}"
 
 
 # ----------------------------------------------------------- subscription
@@ -107,8 +110,8 @@ class SubscriptionEngine:
     def command(self, message: str, refs: list) -> list:
         exe = find_claude()
         if not exe:
-            raise RuntimeError("Claude Code не найден. Установи: curl -fsSL https://claude.ai/install.sh | bash, "
-                               "потом в Терминале один раз запусти `claude` и войди в аккаунт.")
+            raise RuntimeError("Claude Code not found. Install it: curl -fsSL https://claude.ai/install.sh | bash, "
+                               "then run `claude` once in Terminal and sign in.")
         cmd = [exe, "-p", _attach_text(message, refs),
                "--output-format", "stream-json", "--verbose",
                "--mcp-config", self.mcp_config, "--strict-mcp-config",
@@ -166,9 +169,9 @@ def parse_stream_json(lines, engine=None) -> Iterator[dict]:
 
 # -------------------------------------------------------------------- api
 MODELS = {
-    "claude-opus-5-5": "Opus 5.5 - лучшее качество ($4 / $20 за 1M токенов)",
-    "claude-sonnet-5-5": "Sonnet 5.5 - дешевле и быстрее ($2 / $10)",
-    "claude-haiku-5-5": "Haiku 5.5 - самый дешёвый ($0.10 / $0.50)",
+    "claude-opus-5-5": "Opus 5.5 - best quality ($4 / $20 per 1M tokens)",
+    "claude-sonnet-5-5": "Sonnet 5.5 - cheaper and faster ($2 / $10)",
+    "claude-haiku-5-5": "Haiku 5.5 - cheapest ($0.10 / $0.50)",
 }
 
 
@@ -252,7 +255,7 @@ class ApiEngine:
                 if b.type == "text" and b.text.strip():
                     yield {"type": "text", "text": b.text}
             if resp.stop_reason == "refusal":
-                yield {"type": "error", "text": "Модель отказалась выполнять запрос."}
+                yield {"type": "error", "text": "The model declined this request."}
                 break
             if resp.stop_reason == "pause_turn":
                 continue

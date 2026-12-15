@@ -20,6 +20,7 @@ from . import brand as bk
 from . import explainer as ex
 from . import remotion_render as rr
 from . import hyperframes_render as hfr
+from . import drafts
 from . import fusion as fx
 from . import images as im
 from . import resolve_bridge as rb
@@ -343,11 +344,7 @@ def _clip_effect(clip_track: int, at_sec: float, build):
 
 
 def default_engine() -> str:
-    try:
-        with open(os.path.join(rb.WORK_DIR, "panel_settings.json"), encoding="utf-8") as fh:
-            return json.load(fh).get("motion_engine", "hyperframes")
-    except Exception:
-        return "hyperframes"
+    return _panel_setting("motion_engine", "hyperframes")
 
 
 def _pick_engine(template: str, renderer: str) -> str:
@@ -360,16 +357,22 @@ def _pick_engine(template: str, renderer: str) -> str:
 _RENDERER = threading.local()
 
 
-def _remotion_overlay(template: str, props: dict, t0: float, t1: float, track: int | None, brand: str | None,
-                      renderer: str | None = None):
-    """Render a template (HyperFrames/GSAP or Remotion) to ProRes 4444 (alpha) and place it on the timeline."""
+def _panel_setting(key: str, default):
+    try:
+        with open(os.path.join(rb.WORK_DIR, "panel_settings.json"), encoding="utf-8") as fh:
+            return json.load(fh).get(key, default)
+    except Exception:
+        return default
+
+
+def render_and_place(template: str, props: dict, t0: float, t1: float, track: int | None, brand: str | None,
+                     engine: str) -> dict:
+    """Final render of a template to ProRes 4444 (alpha) and placement on the timeline."""
     kit = _kit(brand)
     w, h = rb.resolution()
     f = rb.fps()
-    proj = im.safe_name(rb.project().GetName())
     out = os.path.join(rb.project_paths()["renders"], f"{template}_{int(time.time() * 1000)}.mov")
-    eng = _pick_engine(template, renderer or getattr(_RENDERER, "value", "auto"))
-    if eng == "hyperframes":
+    if engine == "hyperframes":
         hfr.render_clip(template, props, kit, w, h, f, t1 - t0, out)
     else:
         rr.render_clip(template, props, kit, w, h, f, t1 - t0, out)
@@ -381,8 +384,52 @@ def _remotion_overlay(template: str, props: dict, t0: float, t1: float, track: i
     track = rb.ensure_track(track)
     it = rb.place_clip(item, t0, t1 - t0, track)
     s, e = rb.item_times(it)
-    return {"ok": True, "renderer": eng, "template": template, "file": out, "track": track,
+    return {"ok": True, "renderer": engine, "template": template, "file": out, "track": track,
             "start_sec": round(s, 3), "end_sec": round(e, 3)}
+
+
+def _remotion_overlay(template: str, props: dict, t0: float, t1: float, track: int | None, brand: str | None,
+                      renderer: str | None = None):
+    """Make a graphic. In preview mode (panel setting, default on) it becomes a DRAFT with a still
+    preview that the user approves in the panel; otherwise it is rendered and placed right away."""
+    eng = _pick_engine(template, renderer or getattr(_RENDERER, "value", "auto"))
+    if _panel_setting("preview_first", True) and not getattr(_RENDERER, "final", False):
+        d = drafts.add(template, props, t0, t1, track, brand, eng, _kit(brand))
+        return {"ok": True, "draft": d["id"], "template": template, "start_sec": d["t0"], "end_sec": d["t1"],
+                "preview": d.get("preview"), "preview_error": d.get("preview_error"),
+                "note": "Saved as a draft with a preview. The user reviews drafts in the panel and presses "
+                        "Render all (or asks you to call render_drafts)."}
+    return render_and_place(template, props, t0, t1, track, brand, eng)
+
+
+@mcp.tool()
+@_safe
+def list_drafts() -> dict:
+    """Graphics waiting for approval (preview mode): id, template, times, text props, preview image path."""
+    return {"drafts": drafts.load()}
+
+
+@mcp.tool()
+@_safe
+def update_draft(draft_id: str, props: dict | None = None, start_sec: float | None = None,
+                 end_sec: float | None = None) -> dict:
+    """Change a draft (props merged in, e.g. {"text": "..."}; or new times) and refresh its preview."""
+    return drafts.update(draft_id, props, start_sec, end_sec, kit_for=_kit)
+
+
+@mcp.tool()
+@_safe
+def delete_draft(draft_id: str) -> dict:
+    """Remove a draft."""
+    return {"ok": drafts.remove(draft_id)}
+
+
+@mcp.tool()
+@_safe
+def render_drafts() -> dict:
+    """Render ALL drafts for real and place them on the timeline. Only when the user approved."""
+    return {"results": drafts.render_all(
+        lambda d: render_and_place(d["template"], d["props"], d["t0"], d["t1"], d["track"], d["brand"], d["engine"]))}
 
 
 # ------------------------------------------------------- explainer graphics

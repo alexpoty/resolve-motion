@@ -104,3 +104,25 @@ def render_clip(template: str, props: dict, kit: dict, width: int, height: int, 
         return out_path
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def render_still(template: str, props: dict, kit: dict, width: int, height: int, duration_sec: float,
+                 at_sec: float, out_path: str, timeout: int = 180) -> str:
+    """One transparent PNG frame at at_sec (for previews before the real render)."""
+    import glob
+    work = tempfile.mkdtemp(prefix="amg_hfs_")
+    snap = os.path.join(work, "_snap")
+    try:
+        build_project(template, props, kit, width, height, duration_sec, work)
+        env = rr._env()
+        if os.environ.get("AMG_BROWSER_EXECUTABLE"):
+            env.setdefault("HYPERFRAMES_BROWSER_PATH", os.environ["AMG_BROWSER_EXECUTABLE"])
+        r = subprocess.run([_bin(), "snapshot", work, "--at", f"{max(0.0, at_sec):.3f}", "--no-end", "-o", snap],
+                           capture_output=True, text=True, timeout=timeout, env=env)
+        pngs = sorted(glob.glob(os.path.join(snap, "**", "*.png"), recursive=True))
+        if r.returncode != 0 or not pngs:
+            raise RenderError((r.stderr or r.stdout)[-1500:] or "snapshot produced no image")
+        shutil.copyfile(pngs[0], out_path)
+        return out_path
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

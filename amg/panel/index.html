@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Resolve Motion v0.0.1</title>
+<title>Resolve Motion v0.0.2</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
@@ -38,8 +38,8 @@
   .seg button { flex:1; background:none; border:0; padding:5px 8px; border-radius:7px; color:var(--dim); }
   .seg button.on { background:var(--raised); color:var(--text); box-shadow:0 1px 2px rgba(0,0,0,.3); }
 
-  main { flex:1; min-height:0; display:flex; }
-  .tab { display:none; flex:1; min-height:0; flex-direction:column; }
+  main { flex:1; min-height:0; min-width:0; display:flex; }
+  .tab { display:none; flex:1; min-height:0; min-width:0; flex-direction:column; }
   .tab.on { display:flex; }
   .scroll { flex:1; overflow:auto; padding:12px; }
 
@@ -61,7 +61,7 @@
   .welcome { color:var(--dim); font-size:12px; margin:2px 0 10px; }
 
   .dock { border-top:1px solid var(--line); padding:8px 12px 10px; display:flex; flex-direction:column; gap:8px; background:var(--bg); }
-  .refbar { display:flex; align-items:center; gap:6px; overflow-x:auto; padding-bottom:2px; }
+  .refbar { min-width:0; display:flex; align-items:center; gap:6px; overflow-x:auto; padding-bottom:2px; }
   .ref { position:relative; width:48px; height:48px; border-radius:8px; overflow:hidden; border:2px solid transparent; background:var(--panel); flex:none; }
   .ref img { width:100%; height:100%; object-fit:cover; display:block; opacity:.8; }
   .ref.sel { border-color:var(--acc); } .ref.sel img { opacity:1; }
@@ -114,20 +114,63 @@
   details { margin-top:14px; border-top:1px solid var(--line); padding-top:8px; }
   summary { cursor:pointer; color:var(--dim); font-size:12px; }
   .grid3 { display:grid; grid-template-columns:repeat(3, 1fr); gap:0 8px; }
-  .savebar { position:sticky; bottom:0; background:var(--bg); padding:10px 0 2px; display:flex; gap:8px; align-items:center; }
+  .savebar { padding:14px 0 4px; display:flex; gap:8px; align-items:center; }
+  /* drafts */
+  #drafts { display:none; border-top:1px solid var(--line); padding:8px 12px 4px; background:#202024; }
+  #drafts.on { display:block; }
+  .dhead { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+  .dhead b { flex:1; min-width:0; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dlist { display:flex; gap:8px; overflow-x:auto; padding-bottom:6px; }
+  .dcard { flex:none; width:122px; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-card); padding:6px; display:flex; flex-direction:column; gap:5px; position:relative; }
+  .dcard img, .dcard .noimg { width:100%; aspect-ratio:9/16; object-fit:cover; border-radius:6px; background:#111; cursor:zoom-in; display:block; }
+  .dcard .noimg { display:grid; place-items:center; color:var(--dim); font-size:11px; text-align:center; padding:6px; cursor:default; }
+  .dcard .meta { font-size:10px; color:var(--dim); display:flex; justify-content:space-between; }
+  .dcard input, .dcard textarea { font-size:11px; padding:4px 6px; width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:5px; font-family:inherit; resize:vertical; }
+  .dcard .x { position:absolute; right:10px; top:10px; width:20px; height:20px; border-radius:50%; background:rgba(0,0,0,.7); border:0; font-size:11px; }
+  .dcard .upd { font-size:11px; padding:3px 8px; }
+  .dcard.busy { opacity:.55; pointer-events:none; }
+
+  /* preview player */
+  #tab-preview .scroll { display:flex; flex-direction:column; gap:10px; }
+  .pbar { display:flex; align-items:center; gap:8px; }
+  .pbar .t { font-family:ui-monospace, Menlo, monospace; font-size:12px; color:var(--dim); flex:1; }
+  #stagewrap { display:flex; justify-content:center; }
+  #pstage { position:relative; background:#0d0d0f; border-radius:10px; overflow:hidden; box-shadow:0 6px 24px rgba(0,0,0,.4); }
+  #pstage video, #pstage .bgfill { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+  #pstage .bgfill { display:grid; place-items:center; color:var(--dim); font-size:12px; text-align:center; padding:20px; }
+  #pstage .ov { position:absolute; left:0; top:0; border:0; transform-origin:0 0; pointer-events:none; visibility:hidden; background:transparent; }
+  #pstage img.ov { width:100%; height:100%; transform:none; }
+  .play { width:34px; height:34px; border-radius:50%; border:0; background:var(--acc); color:var(--acc-ink); font-size:14px; font-weight:700; }
+  /* mini timeline */
+  #tl { position:relative; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:18px 0 6px; user-select:none; cursor:pointer; }
+  #ruler { position:absolute; left:0; right:0; top:0; height:16px; font-size:9px; color:var(--dim); }
+  #ruler span { position:absolute; top:2px; transform:translateX(-50%); }
+  #lanes { position:relative; }
+  .lane { position:relative; height:26px; margin:3px 0; }
+  .blk { position:absolute; top:0; height:26px; border-radius:6px; background:#3a3420; border:1px solid #6b5a1c; color:var(--text); font-size:10px;
+         padding:0 8px; display:flex; align-items:center; white-space:nowrap; overflow:hidden; cursor:grab; }
+  .blk.sel { background:var(--acc); color:var(--acc-ink); border-color:var(--acc); }
+  .blk.rem { background:#24303a; border-color:#3f5566; }
+  .blk .hdl { position:absolute; top:0; bottom:0; width:7px; cursor:ew-resize; } .blk .hl { left:0; } .blk .hr { right:0; }
+  #phead { position:absolute; top:0; bottom:0; width:2px; background:#ff4d4d; pointer-events:none; }
+  #pedit .card { display:flex; flex-direction:column; gap:6px; }
+  #pedit input, #pedit textarea { font:inherit; font-size:12px; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; width:100%; resize:vertical; }
+  #zoom { position:fixed; inset:0; background:rgba(0,0,0,.85); display:none; place-items:center; z-index:10; cursor:zoom-out; }
+  #zoom.on { display:grid; } #zoom img { max-width:94%; max-height:94%; border-radius:8px; }
+  .toggle { display:flex; align-items:center; gap:8px; } .toggle input { width:auto; }
 </style>
 </head>
 <body>
 <header>
   <div class="top">
-    <span class="dot" id="dot"></span><span class="logo">Resolve Motion <small style="opacity:.5;font-weight:400">v0.0.1</small></span>
-    <span id="where">подключаюсь…</span>
-    <button class="icon" id="newchat" title="Новый разговор">↺</button>
+    <span class="dot" id="dot"></span><span class="logo">Resolve Motion <small style="opacity:.5;font-weight:400">v0.0.2</small></span>
+    <span id="where">connecting…</span>
+    <button class="icon" id="newchat" title="New chat">↺</button>
   </div>
   <div class="top">
-    <button class="brandchip" id="brandchip" title="Сменить клиента"><span class="dots" id="chipdots"></span><b id="chipname">—</b></button>
+    <button class="brandchip" id="brandchip" title="Switch client"><span class="dots" id="chipdots"></span><b id="chipname">—</b></button>
     <div class="seg" id="tabs" style="flex:1">
-      <button data-tab="chat" class="on">Чат</button><button data-tab="clients">Клиенты</button><button data-tab="settings">Настройки</button>
+      <button data-tab="chat" class="on">Chat</button><button data-tab="preview">Preview</button><button data-tab="clients">Clients</button><button data-tab="settings">Settings</button>
     </div>
   </div>
 </header>
@@ -137,120 +180,142 @@
   <section class="tab on" id="tab-chat">
     <div class="scroll" id="chatscroll">
       <div id="intro">
-        <div class="welcome">Что делаем с роликом на таймлайне? Нажми плитку или напиши своими словами. Референсы можно просто перетащить в окно.</div>
+        <div class="welcome">What should we do with the video on the timeline? Pick a tile or type your own request. Drag references anywhere into this window.</div>
         <div class="tiles">
-          <button class="tile" data-q="Оформи ролик на таймлайне целиком как экспертное видео в активном стиле: хук, ключевые фразы, списки, цифры, плашка имени."><span class="ic">✦</span><b>Оформить ролик</b><span>Хук, фразы, списки и цифры по речи</span></button>
-          <button class="tile" data-q="Сделай только ключевые фразы в плашках по речи, без остального."><span class="ic">▭</span><b>Только плашки</b><span>Ключевые фразы с выделением слов</span></button>
-          <button class="tile" data-q="Найди картинки и иконки по ключевым словам из речи и расставь их с анимацией."><span class="ic">▣</span><b>Картинки по словам</b><span>Фото и иконки под то, что говорится</span></button>
-          <button class="tile" data-q="Разбери выбранные референсы и сделай из них бренд-кит для этого клиента: цвета, шрифты, анимация."><span class="ic">◐</span><b>Стиль из референсов</b><span>Цвета, шрифты и анимация клиента</span></button>
+          <button class="tile" data-q="Design the whole video on the timeline as an expert video in the active style: hook, key phrases, lists, numbers, name plate."><span class="ic">✦</span><b>Design the video</b><span>Hook, phrases, lists and numbers from speech</span></button>
+          <button class="tile" data-q="Make only key-phrase pills from the speech, nothing else."><span class="ic">▭</span><b>Pills only</b><span>Key phrases with highlighted words</span></button>
+          <button class="tile" data-q="Find images and icons for the spoken keywords and place them with animation."><span class="ic">▣</span><b>Images for keywords</b><span>Photos and icons for what is said</span></button>
+          <button class="tile" data-q="Study the selected references and build a brand kit for this client: colors, fonts, motion."><span class="ic">◐</span><b>Style from references</b><span>Client colors, fonts and motion</span></button>
         </div>
       </div>
       <div id="log"></div>
     </div>
+    <div id="drafts">
+      <div class="dhead"><b id="dtitle">Drafts</b><button class="btn" id="dclear">Clear</button><button class="btn primary" id="dopen">▶ Open in Preview</button></div>
+    </div>
     <div class="dock">
       <div class="refbar" id="refbar">
-        <button class="addref" id="addfile" title="Картинка, скриншот или видео">＋ Файл</button>
-        <button class="addref" id="addlink" title="Instagram, YouTube, TikTok или сайт">🔗 Ссылка</button>
+        <button class="addref" id="addfile" title="Image, screenshot or video">＋ File</button>
+        <button class="addref" id="addlink" title="Instagram, YouTube, TikTok or a website">🔗 Link</button>
         <div id="refs" style="display:flex;gap:6px"></div>
       </div>
-      <div id="linkrow"><input id="linkinput" placeholder="Вставь ссылку на рилс, видео или сайт"><button class="btn primary" id="linkadd">Добавить</button></div>
+      <div id="linkrow"><input id="linkinput" placeholder="Paste a link to a reel, video or website"><button class="btn primary" id="linkadd">Add</button></div>
       <div class="composer">
-        <textarea id="input" rows="1" placeholder="Например: хук «Отказали?» крупно, список проблем пилюлями"></textarea>
-        <button id="send" title="Отправить (Enter)">↑</button>
+        <textarea id="input" rows="1" placeholder="e.g. big hook “Denied?”, list of problems as pills"></textarea>
+        <button id="send" title="Send (Enter)">↑</button>
       </div>
-      <div class="row hint" style="justify-content:space-between"><span id="refhint">Выбранные референсы уйдут вместе с сообщением</span><a href="#" id="openroot" style="color:var(--dim)">Папка проекта ↗</a></div>
+      <div class="row hint" style="justify-content:space-between"><span id="refhint">Selected references are sent with your message</span><a href="#" id="openroot" style="color:var(--dim)">Project folder ↗</a></div>
     </div>
     <input type="file" id="file" multiple accept="image/*,video/*" hidden>
   </section>
 
+
+  <!-- ======================= PREVIEW ======================= -->
+  <section class="tab" id="tab-preview">
+    <div class="scroll">
+      <div class="pbar">
+        <button class="play" id="pplay" title="Play / pause (Space)">▶</button>
+        <span class="t" id="ptime">0:00.0 / 0:00.0</span>
+        <button class="btn" id="pproxy" title="Save the timeline as a small video for this preview">Refresh video</button>
+        <button class="btn primary" id="prender">Render all</button>
+      </div>
+      <div id="stagewrap"><div id="pstage"><div class="bgfill" id="pbg">No timeline video yet.<br>Press “Refresh video” to load it (renders a small copy once).</div></div></div>
+      <div id="tl"><div id="ruler"></div><div id="lanes"></div><div id="phead"></div></div>
+      <div class="hint" id="phint">Drag blocks to move, drag edges to change length. Click a block to edit its text.</div>
+      <div id="pedit"></div>
+    </div>
+  </section>
   <!-- ======================= CLIENTS ======================= -->
   <section class="tab" id="tab-clients">
     <div class="scroll">
-      <h3>Клиенты</h3>
+      <h3>Clients</h3>
       <div class="brands" id="brands"></div>
 
-      <h3 id="edtitle">Быстрые настройки</h3>
-      <label class="f">Название</label><input id="b_name" placeholder="Например: Клиника Smile">
-      <label class="f">Цвета</label>
+      <h3 id="edtitle">Quick settings</h3>
+      <label class="f">Name</label><input id="b_name" placeholder="e.g. Smile Clinic">
+      <label class="f">Colors</label>
       <div class="colors">
-        <div><input type="color" data-k="colors.accent"><span>Акцент</span></div>
-        <div><input type="color" data-k="colors.surface"><span>Плашки</span></div>
-        <div><input type="color" data-k="colors.text"><span>Текст</span></div>
-        <div><input type="color" data-k="colors.text_dark"><span>Тёмный</span></div>
-        <div><input type="color" data-k="colors.background"><span>Фон</span></div>
-        <div><input type="color" data-k="colors.grid"><span>Сетка</span></div>
+        <div><input type="color" data-k="colors.accent"><span>Accent</span></div>
+        <div><input type="color" data-k="colors.surface"><span>Pills</span></div>
+        <div><input type="color" data-k="colors.text"><span>Text</span></div>
+        <div><input type="color" data-k="colors.text_dark"><span>Dark</span></div>
+        <div><input type="color" data-k="colors.background"><span>Background</span></div>
+        <div><input type="color" data-k="colors.grid"><span>Grid</span></div>
       </div>
-      <label class="f">Основной шрифт</label>
+      <label class="f">Main font</label>
       <div class="fontrow"><input data-k="fonts.sans.family" list="fontlist" id="f_sans"><input data-k="fonts.sans.style" placeholder="Bold"></div>
-      <div class="fontsample" id="s_sans">Ключевая фраза 123</div>
-      <label class="f">Шрифт крупных слов</label>
+      <div class="fontsample" id="s_sans">Key phrase 123</div>
+      <label class="f">Big word font</label>
       <div class="fontrow"><input data-k="fonts.display.family" list="fontlist" id="f_disp"><input data-k="fonts.display.style" placeholder="Black"></div>
-      <div class="fontsample" id="s_disp">Хук</div>
+      <div class="fontsample" id="s_disp">Hook</div>
       <datalist id="fontlist"></datalist>
-      <label class="f">Анимация</label>
+      <label class="f">Motion</label>
       <div class="chips" id="motionchips">
-        <button class="chip" data-v="premium">Плавно</button><button class="chip" data-v="smooth">Чётко</button>
-        <button class="chip" data-v="spring">Энергично</button><button class="chip" data-v="fade">Мягко</button>
+        <button class="chip" data-v="premium">Smooth</button><button class="chip" data-v="smooth">Crisp</button>
+        <button class="chip" data-v="spring">Energetic</button><button class="chip" data-v="fade">Soft</button>
       </div>
-      <label class="f">Регистр</label>
+      <label class="f">Case</label>
       <div class="chips" id="casechips">
-        <button class="chip" data-v="as_is">Как есть</button><button class="chip" data-v="upper">ВЕРХНИЙ</button><button class="chip" data-v="lower">нижний</button>
+        <button class="chip" data-v="as_is">As typed</button><button class="chip" data-v="upper">UPPER</button><button class="chip" data-v="lower">lower</button>
       </div>
-      <label class="f">Размер текста: <b id="sizeval"></b> px</label>
+      <label class="f">Text size: <b id="sizeval"></b> px</label>
       <input type="range" min="36" max="120" step="2" data-k="text.size_px" data-type="num" id="sizerange" style="padding:0">
 
       <details>
-        <summary>Подробно</summary>
-        <label class="f">Палитра для списков (через запятую)</label><input data-k="colors.palette" data-type="list">
+        <summary>Advanced</summary>
+        <label class="f">List palette (comma separated)</label><input data-k="colors.palette" data-type="list">
         <div class="grid3">
-          <div><label class="f">Капсула 0..1</label><input type="number" step="0.1" min="0" max="1" data-k="shape.pill_radius" data-type="num"></div>
-          <div><label class="f">Скругление, px</label><input type="number" data-k="shape.card_radius_px" data-type="num"></div>
-          <div><label class="f">Тень 0..1</label><input type="number" step="0.05" min="0" max="1" data-k="shape.shadow" data-type="num"></div>
-          <div><label class="f">Крупное слово, px</label><input type="number" data-k="text.big_size_px" data-type="num"></div>
-          <div><label class="f">Уход</label><select data-k="motion.out"><option value="fade">растворение</option><option value="slide_down">вниз</option><option value="shrink">сжатие</option></select></div>
-          <div><label class="f">Кадров на появление</label><input type="number" data-k="motion.in_frames" data-type="num"></div>
+          <div><label class="f">Pill 0..1</label><input type="number" step="0.1" min="0" max="1" data-k="shape.pill_radius" data-type="num"></div>
+          <div><label class="f">Corner radius, px</label><input type="number" data-k="shape.card_radius_px" data-type="num"></div>
+          <div><label class="f">Shadow 0..1</label><input type="number" step="0.05" min="0" max="1" data-k="shape.shadow" data-type="num"></div>
+          <div><label class="f">Big word, px</label><input type="number" data-k="text.big_size_px" data-type="num"></div>
+          <div><label class="f">Exit</label><select data-k="motion.out"><option value="fade">fade</option><option value="slide_down">slide down</option><option value="shrink">shrink</option></select></div>
+          <div><label class="f">Intro frames</label><input type="number" data-k="motion.in_frames" data-type="num"></div>
         </div>
       </details>
-      <div class="savebar"><button class="btn primary" id="brandSave">Сохранить и сделать активным</button><button class="btn" id="brandNew">＋ Новый клиент</button><span id="brandMsg" class="hint"></span></div>
+      <div class="savebar"><button class="btn primary" id="brandSave">Save and make active</button><button class="btn" id="brandNew">＋ New client</button><span id="brandMsg" class="hint"></span></div>
     </div>
   </section>
 
   <!-- ======================= SETTINGS ======================= -->
   <section class="tab" id="tab-settings">
     <div class="scroll">
-      <h3>Куда сохранять</h3>
+      <h3>Save location</h3>
       <div class="card">
         <div class="path" id="savepath">~/Movies/ResolveMotion</div>
-        <div class="row" style="margin-top:8px"><button class="btn primary" id="pickDir">Выбрать папку…</button><button class="btn" id="openSave">Открыть</button></div>
-        <div class="tree" id="tree">&lt;папка&gt;/&lt;проект Resolve&gt;/<br>&nbsp;&nbsp;renders/ · готовая графика (.mov)<br>&nbsp;&nbsp;assets/images · assets/icons<br>&nbsp;&nbsp;references/ · файлы и ссылки-референсы<br>&nbsp;&nbsp;previews/ · кадры для проверки</div>
+        <div class="row" style="margin-top:8px"><button class="btn primary" id="pickDir">Choose folder…</button><button class="btn" id="openSave">Open</button></div>
+        <div class="tree" id="tree">&lt;folder&gt;/&lt;Resolve project&gt;/<br>&nbsp;&nbsp;renders/ · final graphics (.mov)<br>&nbsp;&nbsp;assets/images · assets/icons<br>&nbsp;&nbsp;references/ · reference files and links<br>&nbsp;&nbsp;previews/ · preview frames and drafts</div>
       </div>
       <input id="save_dir" type="hidden">
 
-      <h3>Движок анимации</h3>
-      <div class="chips" id="enginechips"><button class="chip" data-v="hyperframes">HyperFrames · плавнее</button><button class="chip" data-v="remotion">Remotion</button></div>
+      <h3>Preview</h3>
+      <label class="toggle"><input type="checkbox" id="preview_first"> Preview before render: graphics appear as drafts you can edit, then “Render all”</label>
+      <h3>Animation engine</h3>
+      <div class="chips" id="enginechips"><button class="chip" data-v="hyperframes">HyperFrames · smoother</button><button class="chip" data-v="remotion">Remotion</button></div>
       <input id="motion_engine" type="hidden">
 
-      <h3>Как работает ИИ</h3>
+      <h3>AI mode</h3>
       <div class="radio">
-        <label><input type="radio" name="engine" value="subscription"><span><b>Моя подписка Claude</b><br><span class="hint">Без отдельной оплаты, расходуются лимиты подписки.</span><br><span class="hint" id="ccState"></span></span></label>
-        <label><input type="radio" name="engine" value="api"><span><b>API-ключ</b><br><span class="hint">Оплата за токены, повторяющаяся часть кэшируется.</span></span></label>
+        <label><input type="radio" name="engine" value="subscription"><span><b>My Claude subscription</b><br><span class="hint">No extra cost, uses your subscription limits.</span><br><span class="hint" id="ccState"></span></span></label>
+        <label><input type="radio" name="engine" value="api"><span><b>API key</b><br><span class="hint">Pay per token, repeated context is cached.</span></span></label>
       </div>
-      <div id="subOpts"><label class="f">Модель</label><select id="model_subscription"><option value="">по умолчанию</option><option value="sonnet">Sonnet (бережёт лимиты)</option><option value="opus">Opus (лучше качество)</option></select></div>
+      <div id="subOpts"><label class="f">Model</label><select id="model_subscription"><option value="">default</option><option value="sonnet">Sonnet (saves limits)</option><option value="opus">Opus (best quality)</option></select></div>
       <div id="apiOpts">
-        <label class="f">Модель API</label><select id="model_api"></select>
-        <label class="f">Глубина размышлений</label><select id="effort"><option value="low">низкая (дешевле)</option><option value="medium">средняя</option><option value="high">высокая</option></select>
-        <label class="f">API-ключ (или войди через `ant auth login` в Терминале)</label><input id="api_key" placeholder="sk-ant-…">
+        <label class="f">API model</label><select id="model_api"></select>
+        <label class="f">Thinking effort</label><select id="effort"><option value="low">low (cheaper)</option><option value="medium">medium</option><option value="high">high</option></select>
+        <label class="f">API key (or sign in with `ant auth login` in Terminal)</label><input id="api_key" placeholder="sk-ant-…">
       </div>
 
-      <h3>Свои картинки и иконки</h3>
-      <input id="image_dirs" placeholder="~/Pictures/Icons:~/Desktop/Стоки">
-      <div class="hint" style="margin-top:4px">Папки через двоеточие. Сначала ищу там, потом на бесплатных стоках.</div>
+      <h3>Your images and icons</h3>
+      <input id="image_dirs" placeholder="~/Pictures/Icons:~/Desktop/Stock">
+      <div class="hint" style="margin-top:4px">Folders separated by colons. Searched first, then free stock sites.</div>
 
-      <div class="savebar"><button class="btn primary" id="saveSettings">Сохранить</button><span id="setMsg" class="hint"></span></div>
+      <div class="savebar"><button class="btn primary" id="saveSettings">Save</button><span id="setMsg" class="hint"></span></div>
     </div>
   </section>
 </main>
-<div id="dropzone">Отпусти, чтобы добавить референс<br><span class="hint">картинки, скриншоты, видео</span></div>
+<div id="zoom"><img alt=""></div>
+<div id="dropzone">Drop to add a reference<br><span class="hint">images, screenshots, videos</span></div>
 
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -264,6 +329,7 @@ function showTab(t) {
   $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   $$(".tab").forEach(x => x.classList.toggle("on", x.id === "tab-" + t));
   if (t === "clients") loadClients();
+  if (t === "preview") openPreview(); else pausePreview();
   if (t === "settings") loadSettings();
 }
 $$("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
@@ -275,14 +341,14 @@ async function refresh() {
     const s = await api("/api/status");
     const r = s.resolve || {};
     $("#dot").className = "dot " + (r.error ? "bad" : "ok");
-    $("#where").textContent = r.error ? "Resolve не подключён" : `${r.project || "—"} · ${r.timeline || "нет таймлайна"}`;
+    $("#where").textContent = r.error ? "Resolve not connected" : `${r.project || "—"} · ${r.timeline || "no timeline"}`;
     $("#where").title = r.error || "";
-    $("#chipname").textContent = s.active_brand || "без стиля";
+    $("#chipname").textContent = s.active_brand || "no style";
     const c = s.kit?.colors || {};
     $("#chipdots").innerHTML = [c.accent, c.surface, c.text].filter(Boolean).map(x => `<i style="background:${esc(x)}"></i>`).join("");
     window._status = s;
     return s;
-  } catch (e) { $("#dot").className = "dot bad"; $("#where").textContent = "сервер панели не отвечает"; }
+  } catch (e) { $("#dot").className = "dot bad"; $("#where").textContent = "panel server not responding"; }
 }
 
 // ---------------- chat log
@@ -292,16 +358,16 @@ function add(cls, text) {
   $("#log").appendChild(d); $("#chatscroll").scrollTop = 1e9; return d;
 }
 const TOOL_NAMES = {
-  transcribe_words: "Слушаю речь", timeline_info: "Смотрю таймлайн", resolve_status: "Проверяю Resolve",
-  find_images: "Ищу картинки", place_image: "Ставлю картинку", preview_graphic: "Делаю превью", preview_frame: "Проверяю кадр",
-  brand_save: "Сохраняю стиль", brand_use: "Включаю стиль", brand_show: "Смотрю стиль", list_fonts: "Подбираю шрифт",
-  analyze_audio: "Разбираю звук", project_folder: "Папка проекта",
+  transcribe_words: "Listening to speech", timeline_info: "Reading timeline", resolve_status: "Checking Resolve",
+  find_images: "Searching images", place_image: "Placing image", preview_graphic: "Making preview", preview_frame: "Checking a frame",
+  brand_save: "Saving style", brand_use: "Applying style", brand_show: "Reading style", list_fonts: "Picking fonts",
+  analyze_audio: "Analyzing audio", project_folder: "Project folder",
 };
-const toolLabel = n => { n = (n || "").replace(/^mcp__resolve-motion__/, ""); return TOOL_NAMES[n] || (n.startsWith("eg_") ? "Рендерю графику" : "Работаю"); };
+const toolLabel = n => { n = (n || "").replace(/^mcp__resolve-motion__/, ""); return TOOL_NAMES[n] || (n.startsWith("eg_") ? "Making graphics" : "Working"); };
 
 function setBusy(b) {
   busy = b; const s = $("#send");
-  s.classList.toggle("stop", b); s.textContent = b ? "■" : "↑"; s.title = b ? "Остановить" : "Отправить (Enter)";
+  s.classList.toggle("stop", b); s.textContent = b ? "■" : "↑"; s.title = b ? "Stop" : "Send (Enter)";
 }
 async function send(text) {
   if (busy) return post("/api/cancel");
@@ -318,25 +384,25 @@ async function send(text) {
 }
 function listen(job) {
   setBusy(true);
-  const prog = add("prog", ""); prog.innerHTML = `<span class="spin"></span><span>Думаю…</span>`;
+  const prog = add("prog", ""); prog.innerHTML = `<span class="spin"></span><span>Thinking…</span>`;
   let steps = 0, renders = 0;
   es = new EventSource("/api/stream?job=" + job);
   es.onmessage = m => {
     const ev = JSON.parse(m.data);
     if (ev.type === "text") { add("msg ai", ev.text); $("#log").appendChild(prog); }
     else if (ev.type === "tool") {
-      steps++; if ((ev.name || "").includes("eg_")) renders++;
-      prog.lastChild.textContent = toolLabel(ev.name) + "…" + (renders ? ` · графики: ${renders}` : "");
+      steps++; if ((ev.name || "").includes("eg_")) { renders++; setTimeout(loadDrafts, 400); }
+      prog.lastChild.textContent = toolLabel(ev.name) + "…" + (renders ? ` · graphics: ${renders}` : "");
     }
-    else if (ev.type === "tool_result" && ev.error) prog.lastChild.textContent = "Инструмент вернул ошибку, разбираюсь…";
+    else if (ev.type === "tool_result" && ev.error) prog.lastChild.textContent = "A tool returned an error, fixing…";
     else if (ev.type === "error") add("sys error", ev.text);
     else if (ev.type === "done") {
       if (ev.text) add("sys error", ev.text);
       const c = ev.cost_usd != null && window._status?.settings?.engine === "api" ? ` · ≈ $${Number(ev.cost_usd).toFixed(3)}` : "";
-      add("sys", "Готово" + (renders ? ` · графики на таймлайне: ${renders}` : "") + c);
-    } else if (ev.type === "end") { prog.remove(); es.close(); setBusy(false); refresh(); }
+      add("sys", "Done" + (renders ? ` · graphics: ${renders}` : "") + c);
+    } else if (ev.type === "end") { prog.remove(); es.close(); setBusy(false); refresh(); loadDrafts(); }
   };
-  es.onerror = () => { prog.lastChild.textContent = "Связь с сервером панели прервалась"; es.close(); setBusy(false); };
+  es.onerror = () => { prog.lastChild.textContent = "Lost connection to the panel server"; es.close(); setBusy(false); };
 }
 function grow() { const t = $("#input"); t.style.height = "auto"; t.style.height = Math.min(140, t.scrollHeight) + "px"; }
 $("#input").addEventListener("input", grow);
@@ -353,16 +419,16 @@ function drawRefs() {
   library.forEach(r => {
     const d = document.createElement("div");
     d.className = "ref" + (selected.has(r.id) ? " sel" : "") + (r.preview ? "" : " link");
-    d.title = (r.url || r.name) + (r.note ? "\n" + r.note : "") + "\nНажми, чтобы приложить к сообщению";
+    d.title = (r.url || r.name) + (r.note ? "\n" + r.note : "") + "\nClick to attach to your message";
     d.innerHTML = (r.preview ? `<img src="/api/file?path=${encodeURIComponent(r.preview)}" alt="">` : "🔗") +
-      `<span class="kind">${{ video: "видео", site: "сайт", link: "ссылка", image: "фото" }[r.kind] || ""}</span><span class="x" title="Убрать">✕</span>`;
+      `<span class="kind">${{ video: "video", site: "site", link: "link", image: "image" }[r.kind] || ""}</span><span class="x" title="Remove">✕</span>`;
     d.onclick = e => {
       if (e.target.classList.contains("x")) { post("/api/ref_delete", { id: r.id }).then(loadRefs); selected.delete(r.id); return; }
       selected.has(r.id) ? selected.delete(r.id) : selected.add(r.id); drawRefs();
     };
     box.appendChild(d);
   });
-  $("#refhint").textContent = selected.size ? `Приложено референсов: ${selected.size}` : (library.length ? "Нажми на референс, чтобы приложить" : "Референсы проекта появятся здесь");
+  $("#refhint").textContent = selected.size ? `References attached: ${selected.size}` : (library.length ? "Click a reference to attach it" : "Project references appear here");
 }
 async function upload(file) {
   const r = await api("/api/upload?name=" + encodeURIComponent(file.name), { method: "POST", body: file });
@@ -374,9 +440,9 @@ $("#file").onchange = e => { [...e.target.files].forEach(upload); e.target.value
 $("#addlink").onclick = () => { $("#linkrow").classList.toggle("on"); $("#linkinput").focus(); };
 async function addLink() {
   const url = $("#linkinput").value.trim(); if (!url) return;
-  $("#linkadd").textContent = "Загружаю…"; $("#linkadd").disabled = true;
+  $("#linkadd").textContent = "Loading…"; $("#linkadd").disabled = true;
   const r = await post("/api/ref_link", { url });
-  $("#linkadd").textContent = "Добавить"; $("#linkadd").disabled = false;
+  $("#linkadd").textContent = "Add"; $("#linkadd").disabled = false;
   if (r.error) return add("sys error", r.error);
   if (r.note) add("sys", r.note);
   $("#linkinput").value = ""; $("#linkrow").classList.remove("on");
@@ -396,6 +462,245 @@ window.addEventListener("drop", e => {
   if (url && /^https?:\/\//.test(url)) { showTab("chat"); $("#linkinput").value = url; addLink(); }
 });
 
+
+// ---------------- drafts (preview before render)
+let EDITABLE = {}, dPoll = null;
+const LABELS = { text: "Text", lead: "Lead", keyword: "Keyword", top: "Top line", bottom: "Pill", name: "Name", role: "Role",
+                 value: "Number", prefix: "Prefix", suffix: "Suffix", label: "Label", items: "Items (one per line)", words: "Words (one per line)" };
+const fmtT = t => { const m = Math.floor(t / 60), x = (t - m * 60).toFixed(1); return `${m}:${x.padStart(4, "0")}`; };
+async function loadDrafts() {
+  let r; try { r = await api("/api/drafts"); } catch (e) { return; }
+  EDITABLE = r.editable || {};
+  const ds = r.drafts || [], R = r.render || {};
+  $("#drafts").classList.toggle("on", ds.length > 0 || R.running);
+  $("#dtitle").textContent = R.running ? `Rendering ${Math.min(R.done + 1, R.total)} of ${R.total}…` : `${ds.length} graphic${ds.length === 1 ? "" : "s"} ready to preview`;
+  $("#dopen").disabled = $("#dclear").disabled = R.running;
+
+
+  if (R.running && !dPoll) dPoll = setInterval(loadDrafts, 1500);
+  if (!R.running && dPoll) { clearInterval(dPoll); dPoll = null;
+    const errs = (R.results || []).filter(x => x.error);
+    if ((R.results || []).length) add("sys" + (errs.length ? " error" : ""), errs.length ? `Rendered with ${errs.length} error(s): ${errs[0].error}` : `Rendered ${R.results.length} graphic(s) to the timeline ✓`);
+    R.results = [];
+  }
+}
+function draftCard(d) {
+  const c = document.createElement("div"); c.className = "dcard";
+  const img = d.preview ? `<img src="/api/file?path=${encodeURIComponent(d.preview)}" alt="">` : `<div class="noimg">${esc(d.preview_error ? "Preview failed" : "No preview")}</div>`;
+  const fields = (EDITABLE[d.template] || []).map(k => {
+    let v = d.props[k];
+    if (Array.isArray(v)) return `<textarea data-f="${k}" rows="3" title="${LABELS[k] || k}">${esc(v.map(x => typeof x === "string" ? x : x.text).join("\n"))}</textarea>`;
+    return `<input data-f="${k}" value="${esc(v ?? "")}" placeholder="${LABELS[k] || k}" title="${LABELS[k] || k}">`;
+  }).join("");
+  c.innerHTML = `${img}<div class="meta"><span>${esc(d.template)}</span><span>${fmtT(d.t0)}–${fmtT(d.t1)}</span></div>${fields}
+    <button class="btn upd">Update preview</button><button class="x" title="Remove">✕</button>`;
+  c.querySelector("img")?.addEventListener("click", () => { $("#zoom img").src = c.querySelector("img").src; $("#zoom").classList.add("on"); });
+  c.querySelector(".x").onclick = async () => { await post("/api/draft_delete", { id: d.id }); loadDrafts(); };
+  c.querySelector(".upd").onclick = async () => {
+    const props = {};
+    c.querySelectorAll("[data-f]").forEach(el => {
+      const k = el.dataset.f, old = d.props[k];
+      if (Array.isArray(old)) {
+        const lines = el.value.split("\n").map(x => x.trim()).filter(Boolean);
+        props[k] = lines.map((t, i) => typeof old[i] === "object" && old[i] ? { ...old[i], text: t } : (typeof old[0] === "object" ? { text: t } : t));
+      } else props[k] = typeof old === "number" ? Number(el.value) : el.value;
+    });
+    c.classList.add("busy");
+    const r = await post("/api/draft_update", { id: d.id, props });
+    if (r.error) add("sys error", r.error);
+    loadDrafts();
+  };
+  return c;
+}
+$("#zoom").onclick = () => $("#zoom").classList.remove("on");
+$("#dclear").onclick = async () => { await post("/api/drafts_clear"); loadDrafts(); };
+
+
+// ---------------- live preview player
+const P = { size: [1080, 1920], items: [], ov: {}, video: null, t: 0, playing: false, dur: 10, sel: null, raf: 0, last: 0, lanes: {} };
+function stageSize() {
+  const box = $("#tab-preview .scroll").getBoundingClientRect();
+  const maxH = Math.max(220, window.innerHeight * 0.52), maxW = box.width - 24;
+  const k = Math.min(maxW / P.size[0], maxH / P.size[1]);
+  return [Math.round(P.size[0] * k), Math.round(P.size[1] * k), k];
+}
+async function openPreview() {
+  const pr = await api("/api/proxy");
+  P.size = pr.size || P.size;
+  const [w, h, k] = stageSize();
+  const st = $("#pstage"); st.style.width = w + "px"; st.style.height = h + "px";
+  $("#pproxy").textContent = pr.running ? "Saving video…" : (pr.proxy ? "Refresh video" : "Load timeline video");
+  $("#pproxy").disabled = pr.running;
+  if (pr.error) $("#phint").textContent = "Video: " + pr.error;
+  if (pr.proxy && (!P.video || P.video.dataset.path !== pr.proxy.path)) {
+    P.video?.remove();
+    const v = document.createElement("video");
+    v.src = "/api/media?path=" + encodeURIComponent(pr.proxy.path); v.dataset.path = pr.proxy.path;
+    v.preload = "auto"; v.playsInline = true;
+    v.addEventListener("loadedmetadata", () => { P.dur = Math.max(v.duration || 0, ...P.items.map(d => d.t1), 1); drawTimeline(); });
+    v.addEventListener("ended", () => setPlaying(false));
+    st.prepend(v); P.video = v; $("#pbg").style.display = "none";
+  }
+  if (pr.running) setTimeout(openPreview, 2000);
+  await syncItems();
+  tick(true);
+}
+async function syncItems() {
+  const r = await api("/api/drafts"); EDITABLE = r.editable || EDITABLE;
+  P.items = r.drafts || [];
+  P.dur = Math.max(P.video?.duration || 0, ...P.items.map(d => d.t1), 1);
+  const [w, h, k] = stageSize(), st = $("#pstage");
+  const seen = new Set();
+  P.items.forEach(d => {
+    seen.add(d.id);
+    const key = d.id + ":" + (d.rev || 0);
+    let o = P.ov[d.id];
+    if (o && o.key === key) return;
+    o?.el.remove();
+    let el;
+    if (d.engine === "hyperframes") {
+      el = document.createElement("iframe"); el.className = "ov";
+      el.src = `/live/${d.id}/index.html?r=${d.rev || 0}`;
+      el.style.width = P.size[0] + "px"; el.style.height = P.size[1] + "px"; el.style.transform = `scale(${k})`;
+      el.setAttribute("scrolling", "no");
+    } else {
+      el = document.createElement("img"); el.className = "ov";
+      if (d.overlay) el.src = "/api/file?path=" + encodeURIComponent(d.overlay);
+    }
+    st.appendChild(el);
+    P.ov[d.id] = { el, key };
+  });
+  Object.keys(P.ov).forEach(id => { if (!seen.has(id)) { P.ov[id].el.remove(); delete P.ov[id]; } });
+  drawTimeline(); drawEditor();
+}
+function applyTime(t) {
+  P.items.forEach(d => {
+    const o = P.ov[d.id]; if (!o) return;
+    const local = t - d.t0, on = local >= 0 && local < d.t1 - d.t0;
+    o.el.style.visibility = on ? "visible" : "hidden";
+    if (on && o.el.tagName === "IFRAME") {
+      try { const tl = o.el.contentWindow.__timelines?.main; if (tl) tl.seek(local, false); } catch (e) {}
+    }
+  });
+  $("#phead").style.left = (t / P.dur * 100) + "%";
+  $("#ptime").textContent = `${fmtT(t)} / ${fmtT(P.dur)}`;
+}
+function tick(once) {
+  cancelAnimationFrame(P.raf);
+  const step = now => {
+    if (P.playing) {
+      if (P.video) P.t = P.video.currentTime;
+      else { P.t += (now - (P.last || now)) / 1000; if (P.t >= P.dur) { P.t = P.dur; setPlaying(false); } }
+      P.last = now;
+    }
+    applyTime(P.t);
+    if (P.playing) P.raf = requestAnimationFrame(step);
+  };
+  P.raf = requestAnimationFrame(step);
+}
+function setPlaying(on) {
+  P.playing = on; $("#pplay").textContent = on ? "❚❚" : "▶"; P.last = 0;
+  if (P.video) { if (on) { if (P.t >= P.dur - 0.05) P.t = 0; P.video.currentTime = P.t; P.video.play().catch(() => {}); } else P.video.pause(); }
+  else if (on && P.t >= P.dur - 0.05) P.t = 0;
+  tick();
+}
+function seek(t) { P.t = Math.max(0, Math.min(P.dur, t)); if (P.video) P.video.currentTime = P.t; tick(true); }
+function pausePreview() { if (P.playing) setPlaying(false); }
+$("#pplay").onclick = () => setPlaying(!P.playing);
+document.addEventListener("keydown", e => {
+  if (!$("#tab-preview").classList.contains("on") || ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+  if (e.code === "Space") { e.preventDefault(); setPlaying(!P.playing); }
+  if (e.key === "ArrowLeft") seek(P.t - (e.shiftKey ? 1 : 1 / 30));
+  if (e.key === "ArrowRight") seek(P.t + (e.shiftKey ? 1 : 1 / 30));
+});
+$("#pproxy").onclick = async () => { await post("/api/proxy_render"); openPreview(); };
+$("#prender").onclick = async () => { pausePreview(); await post("/api/drafts_render"); showTab("chat"); loadDrafts(); };
+$("#dopen").onclick = () => showTab("preview");
+window.addEventListener("resize", () => { if ($("#tab-preview").classList.contains("on")) { Object.values(P.ov).forEach(o => o.el.remove()); P.ov = {}; openPreview(); } });
+
+// mini timeline
+function lanesFor(items) {
+  const ends = [], out = {};
+  [...items].sort((a, b) => a.t0 - b.t0).forEach(d => {
+    let i = ends.findIndex(e => e <= d.t0 + 1e-3); if (i < 0) { i = ends.length; ends.push(0); }
+    ends[i] = d.t1; out[d.id] = i;
+  });
+  return [out, Math.max(1, ends.length)];
+}
+function drawTimeline() {
+  const [lanes, n] = lanesFor(P.items); P.lanes = lanes;
+  const L = $("#lanes"); L.innerHTML = "";
+  for (let i = 0; i < n; i++) { const r = document.createElement("div"); r.className = "lane"; L.appendChild(r); }
+  P.items.forEach(d => {
+    const b = document.createElement("div");
+    b.className = "blk" + (d.id === P.sel ? " sel" : "") + (d.engine !== "hyperframes" ? " rem" : "");
+    b.style.left = (d.t0 / P.dur * 100) + "%"; b.style.width = Math.max(0.5, (d.t1 - d.t0) / P.dur * 100) + "%";
+    const txt = EDITABLE[d.template]?.map(k => d.props[k]).find(v => typeof v === "string" && v) || "";
+    b.innerHTML = `<span class="hdl hl"></span>${esc(d.template)}${txt ? " · " + esc(txt) : ""}<span class="hdl hr"></span>`;
+    b.title = `${d.template} ${fmtT(d.t0)}–${fmtT(d.t1)}`;
+    b.onpointerdown = e => dragBlock(e, d, b);
+    L.children[lanes[d.id]].appendChild(b);
+  });
+  const R = $("#ruler"); R.innerHTML = "";
+  const stepS = P.dur > 120 ? 20 : P.dur > 40 ? 10 : P.dur > 15 ? 5 : 1;
+  for (let t = 0; t <= P.dur; t += stepS) R.insertAdjacentHTML("beforeend", `<span style="left:${t / P.dur * 100}%">${fmtT(t).replace(/\.\d$/, "")}</span>`);
+}
+$("#tl").addEventListener("pointerdown", e => {
+  if (e.target.closest(".blk")) return;
+  const r = $("#lanes").getBoundingClientRect(); seek((e.clientX - r.left) / r.width * P.dur);
+});
+function dragBlock(e, d, b) {
+  e.preventDefault(); e.stopPropagation();
+  const mode = e.target.classList.contains("hl") ? "l" : e.target.classList.contains("hr") ? "r" : "m";
+  const r = $("#lanes").getBoundingClientRect(), x0 = e.clientX, a0 = d.t0, b0 = d.t1;
+  let moved = false;
+  const fps = 30, snap = t => Math.round(t * fps) / fps;
+  const mv = ev => {
+    const dt = (ev.clientX - x0) / r.width * P.dur; if (Math.abs(ev.clientX - x0) > 2) moved = true;
+    if (mode === "m") { const len = b0 - a0; d.t0 = snap(Math.max(0, Math.min(P.dur - len, a0 + dt))); d.t1 = snap(d.t0 + len); }
+    if (mode === "l") d.t0 = snap(Math.max(0, Math.min(d.t1 - 0.5, a0 + dt)));
+    if (mode === "r") d.t1 = snap(Math.min(P.dur, Math.max(d.t0 + 0.5, b0 + dt)));
+    b.style.left = (d.t0 / P.dur * 100) + "%"; b.style.width = ((d.t1 - d.t0) / P.dur * 100) + "%";
+    if (mode !== "m") { const o = P.ov[d.id]; if (o) { o.key = ""; } }
+    applyTime(mode === "l" ? d.t0 : mode === "r" ? Math.max(d.t0, d.t1 - 0.6) : P.t);
+  };
+  const up = async () => {
+    window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up);
+    if (!moved) { P.sel = d.id; seek(d.t0 + Math.min(1.2, (d.t1 - d.t0) * 0.5)); drawTimeline(); drawEditor(); return; }
+    const res = await post("/api/draft_update", { id: d.id, t0: d.t0, t1: d.t1, preview: false });
+    if (res.error) add("sys error", res.error);
+    await syncItems(); // length change rebuilds the live page (exit timing)
+    applyTime(P.t);
+  };
+  window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
+}
+function drawEditor() {
+  const box = $("#pedit"); const d = P.items.find(x => x.id === P.sel);
+  if (!d) { box.innerHTML = ""; return; }
+  const fields = (EDITABLE[d.template] || []).map(k => {
+    const v = d.props[k];
+    if (Array.isArray(v)) return `<label class="f">${LABELS[k] || k}</label><textarea data-f="${k}" rows="3">${esc(v.map(x => typeof x === "string" ? x : x.text).join("\n"))}</textarea>`;
+    return `<label class="f">${LABELS[k] || k}</label><input data-f="${k}" value="${esc(v ?? "")}">`;
+  }).join("");
+  box.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><b>${esc(d.template)}</b><span class="hint">${fmtT(d.t0)}–${fmtT(d.t1)}</span></div>
+    ${fields}<div class="row"><button class="btn primary" id="papply">Apply</button><button class="btn" id="pdel">Delete</button></div></div>`;
+  $("#papply").onclick = async () => {
+    const props = {};
+    box.querySelectorAll("[data-f]").forEach(el => {
+      const k = el.dataset.f, old = d.props[k];
+      if (Array.isArray(old)) {
+        const lines = el.value.split("\n").map(x => x.trim()).filter(Boolean);
+        props[k] = lines.map((t, i) => typeof old[i] === "object" && old[i] ? { ...old[i], text: t } : (typeof old[0] === "object" ? { text: t } : t));
+      } else props[k] = typeof old === "number" ? Number(el.value) : el.value;
+    });
+    const remotionOnly = d.engine !== "hyperframes";
+    $("#papply").textContent = "Applying…";
+    await post("/api/draft_update", { id: d.id, props, preview: remotionOnly });
+    await syncItems(); applyTime(P.t); loadDrafts();
+  };
+  $("#pdel").onclick = async () => { await post("/api/draft_delete", { id: d.id }); P.sel = null; await syncItems(); applyTime(P.t); loadDrafts(); };
+}
+
 // ---------------- clients (brand kits)
 const getK = (o, k) => k.split(".").reduce((a, p) => a?.[p], o);
 const setK = (o, k, v) => { const ps = k.split("."); let a = o; ps.slice(0, -1).forEach(p => a = a[p] ??= {}); a[ps.at(-1)] = v; };
@@ -413,7 +718,7 @@ async function loadClients(select) {
     b.className = "bcard" + ((select || editing || s.active_brand) === k.name ? " sel" : "");
     b.innerHTML = `<div class="sample" style="background:${esc(c.background)};color:${esc(c.text_dark)};font-family:'${esc(k.fonts?.sans?.family)}'">Aa <em style="background:${esc(c.accent)};color:${esc(c.text_dark)}">key</em></div>
       <b>${esc(k.name)}</b><span class="dots">${[c.accent, c.surface, c.text, c.background].map(x => `<i style="background:${esc(x)}"></i>`).join("")}</span>
-      ${k.name === s.active_brand ? `<span class="act">● активный</span>` : `<span class="hint">нажми, чтобы выбрать</span>`}`;
+      ${k.name === s.active_brand ? `<span class="act">● active</span>` : `<span class="hint">click to select</span>`}`;
     b.onclick = async () => { await post("/api/brand/use", { name: k.name }); editKit(k); loadClients(k.name); };
     box.appendChild(b);
   });
@@ -425,7 +730,7 @@ async function loadClients(select) {
   }
 }
 function editKit(k) {
-  kit = k; editing = k.name; $("#b_name").value = k.name; $("#edtitle").textContent = "Быстрые настройки · " + k.name;
+  kit = k; editing = k.name; $("#b_name").value = k.name; $("#edtitle").textContent = "Quick settings · " + k.name;
   $$("[data-k]").forEach(el => { let v = getK(k, el.dataset.k); if (el.dataset.type === "list") v = (v || []).join(", "); el.value = v ?? ""; });
   pickChip("#motionchips", k.motion?.in === "spring" || k.motion?.in === "smooth" || k.motion?.in === "fade" ? k.motion.in : "premium");
   pickChip("#casechips", k.text?.case || "as_is");
@@ -436,7 +741,7 @@ function samples() {
   $("#sizeval").textContent = $("#sizerange").value;
 }
 ["#f_sans", "#f_disp", "#sizerange"].forEach(s => $(s).addEventListener("input", samples));
-$("#brandNew").onclick = () => { editing = null; $("#b_name").value = ""; $("#b_name").focus(); $("#edtitle").textContent = "Новый клиент (на основе текущего)"; };
+$("#brandNew").onclick = () => { editing = null; $("#b_name").value = ""; $("#b_name").focus(); $("#edtitle").textContent = "New client (based on current)"; };
 $("#brandSave").onclick = async () => {
   const settings = {};
   $$("[data-k]").forEach(el => {
@@ -448,9 +753,9 @@ $("#brandSave").onclick = async () => {
   setK(settings, "motion.in", $("#motionchips .chip.on")?.dataset.v || "premium");
   setK(settings, "text.case", $("#casechips .chip.on")?.dataset.v || "as_is");
   const name = $("#b_name").value.trim();
-  if (!name) return $("#brandMsg").textContent = "Введи название клиента";
+  if (!name) return $("#brandMsg").textContent = "Enter a client name";
   const r = await post("/api/brand", { name, settings, base: kit?.name });
-  $("#brandMsg").textContent = r.error ? r.error : "Сохранено ✓";
+  $("#brandMsg").textContent = r.error ? r.error : "Saved ✓";
   if (!r.error) { editing = r.kit.name; loadClients(r.kit.name); }
 };
 
@@ -463,10 +768,11 @@ async function loadSettings() {
   $("#model_api").innerHTML = Object.entries(s.models).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
   $$("input[name=engine]").forEach(r => r.checked = r.value === st.engine);
   FIELDS.forEach(k => $("#" + k).value = st[k] || "");
+  $("#preview_first").checked = st.preview_first !== false;
   $("#motion_engine").value = st.motion_engine || "hyperframes"; pickChip("#enginechips", $("#motion_engine").value);
-  $("#savepath").textContent = st.save_dir || "~/Movies/ResolveMotion (по умолчанию)";
-  if (s.paths?.root) $("#tree").innerHTML = `${esc(s.paths.root)}/<br>&nbsp;&nbsp;renders/ · готовая графика (.mov)<br>&nbsp;&nbsp;assets/images · assets/icons<br>&nbsp;&nbsp;references/ · файлы и ссылки-референсы<br>&nbsp;&nbsp;previews/ · кадры для проверки`;
-  $("#ccState").textContent = s.claude_code ? "Claude найден ✓" : "Claude не найден";
+  $("#savepath").textContent = st.save_dir || "~/Movies/ResolveMotion (default)";
+  if (s.paths?.root) $("#tree").innerHTML = `${esc(s.paths.root)}/<br>&nbsp;&nbsp;renders/ · final graphics (.mov)<br>&nbsp;&nbsp;assets/images · assets/icons<br>&nbsp;&nbsp;references/ · reference files and links<br>&nbsp;&nbsp;previews/ · preview frames and drafts`;
+  $("#ccState").textContent = s.claude_code ? "Claude found ✓" : "Claude not found";
   toggle();
 }
 function toggle() { const e = $("input[name=engine]:checked")?.value; $("#subOpts").style.display = e === "api" ? "none" : ""; $("#apiOpts").style.display = e === "api" ? "" : "none"; }
@@ -474,18 +780,19 @@ $$("input[name=engine]").forEach(r => r.onchange = toggle);
 $("#saveSettings").onclick = async () => {
   const body = { engine: $("input[name=engine]:checked")?.value || "subscription" };
   FIELDS.forEach(k => body[k] = $("#" + k).value);
+  body.preview_first = $("#preview_first").checked;
   await post("/api/settings", body);
-  $("#setMsg").textContent = "Сохранено ✓"; loadSettings();
+  $("#setMsg").textContent = "Saved ✓"; loadSettings();
 };
 $("#pickDir").onclick = async () => {
   const r = await post("/api/pick_folder", { current: $("#save_dir").value });
-  if (r.path) { $("#save_dir").value = r.path; await post("/api/settings", { save_dir: r.path }); $("#setMsg").textContent = "Папка сохранена ✓"; loadSettings(); loadRefs(); }
+  if (r.path) { $("#save_dir").value = r.path; await post("/api/settings", { save_dir: r.path }); $("#setMsg").textContent = "Folder saved ✓"; loadSettings(); loadRefs(); }
   else if (r.error) $("#setMsg").textContent = r.error;
 };
 $("#openSave").onclick = () => post("/api/open_folder", { which: "root" });
 
-refresh().then(loadRefs); setInterval(refresh, 15000);
-if (["clients", "settings"].includes(location.hash.slice(1))) showTab(location.hash.slice(1));
+refresh().then(() => { loadRefs(); loadDrafts(); }); setInterval(refresh, 15000);
+if (["clients", "settings", "preview"].includes(location.hash.slice(1))) showTab(location.hash.slice(1));
 </script>
 </body>
 </html>

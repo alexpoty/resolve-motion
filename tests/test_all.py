@@ -32,6 +32,13 @@ def lua_parse(text):
     tbl = L.eval("(function() return " + text + " end)()")
     return tbl
 
+def _final_mode():
+    from amg import server as srv
+    orig = srv._panel_setting
+    srv._panel_setting = lambda k, d: False if k == "preview_first" else orig(k, d)
+    return orig
+
+
 def test_audio_beats():
     p = make_track(os.path.join(tempfile.mkdtemp(), "t.wav"))
     a = au.analyze(p, 25.0)
@@ -383,7 +390,7 @@ def test_panel_server_endpoints():
 def test_remotion_tools_place_clips(monkeypatch=None):
     """eg_* tools render via Remotion (mocked here) and place the .mov on a new track."""
     from amg import resolve_bridge as rb, server as srv, remotion_render as rr
-    rb._resolve = FakeResolve()
+    rb._resolve = FakeResolve(); _final_mode()
     seen = []
     def fake_render(template, props, kit, w, h, fps, dur, out, timeout=900):
         seen.append((template, props, dur)); os.makedirs(os.path.dirname(out), exist_ok=True)
@@ -427,7 +434,7 @@ def test_remotion_real_still():
 def test_hyperframes_engine():
     """auto -> HyperFrames for its templates, Remotion for the rest; real HF render if CLI exists."""
     from amg import resolve_bridge as rb, server as srv, remotion_render as rr, hyperframes_render as hfr
-    rb._resolve = FakeResolve()
+    rb._resolve = FakeResolve(); _final_mode()
     seen = []
     def fake(engine):
         def f(template, props, kit, w, h, fps, dur, out, timeout=900):
@@ -458,3 +465,34 @@ def test_hyperframes_engine():
     out = os.path.join(tempfile.mkdtemp(), "c.mov")
     hfr.render_clip("Stack", {"top": "A b", "bottom": "C d"}, kit, 540, 960, 30, 1.0, out)
     assert os.path.getsize(out) > 1000
+
+
+def test_drafts_preview_flow():
+    """Preview mode: eg_* makes a draft (with still), update/delete, render_drafts places clips."""
+    from amg import resolve_bridge as rb, server as srv, drafts, hyperframes_render as hfr, remotion_render as rr
+    rb._resolve = FakeResolve()
+    orig = srv._panel_setting
+    srv._panel_setting = lambda k, d: True if k == "preview_first" else ("hyperframes" if k == "motion_engine" else d)
+    stills, clips = [], []
+    def fake_still(template, props, kit, w, h, *a):
+        out = a[-1]; stills.append((template, dict(props)))
+        from PIL import Image; Image.new("RGBA", (w, h), (0, 0, 0, 0)).save(out); return out
+    def fake_clip(template, props, kit, w, h, fps, dur, out, timeout=900):
+        clips.append(template); os.makedirs(os.path.dirname(out), exist_ok=True); open(out, "wb").write(b"m"); return out
+    o = (hfr.render_still, hfr.render_clip, rr.render_still, rr.render_clip)
+    hfr.render_still, hfr.render_clip, rr.render_still, rr.render_clip = fake_still, fake_clip, fake_still, fake_clip
+    try:
+        drafts.clear()
+        a = srv.eg_caption("hello world", 1, 3)
+        b = srv.eg_stack("top", "bottom", 4, 6)
+        assert a.get("draft") and b.get("draft") and not clips, (a, b)
+        ds = srv.list_drafts()["drafts"]; assert [d["template"] for d in ds] == ["Caption", "Stack"]
+        assert all(d["preview"] and os.path.exists(d["preview"]) for d in ds)
+        u = srv.update_draft(a["draft"], {"text": "changed"}); assert u["props"]["text"] == "changed"
+        assert stills[-1][1]["text"] == "changed"
+        srv.delete_draft(b["draft"])
+        r = srv.render_drafts()["results"]
+        assert len(r) == 1 and r[0]["ok"] and clips == ["Caption"] and not drafts.load()
+    finally:
+        hfr.render_still, hfr.render_clip, rr.render_still, rr.render_clip = o
+        srv._panel_setting = orig

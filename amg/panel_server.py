@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import references as refs_lib
+from . import drafts
 from . import brand as bk
 from . import engines
 from . import resolve_bridge as rb
@@ -32,7 +33,7 @@ VID_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 
 DEFAULT_SETTINGS = {"engine": "subscription", "model_subscription": "", "model_api": "claude-opus-5-5",
                     "effort": "medium", "api_key": "", "image_dirs": "",
-                    "motion_engine": "hyperframes", "save_dir": ""}
+                    "motion_engine": "hyperframes", "save_dir": "", "preview_first": True}
 
 
 def load_settings() -> dict:
@@ -46,6 +47,8 @@ def load_settings() -> dict:
 def save_settings(new: dict) -> dict:
     s = load_settings()
     s.update({k: v for k, v in new.items() if k in DEFAULT_SETTINGS})
+    if isinstance(s.get("preview_first"), str):
+        s["preview_first"] = s["preview_first"].lower() in ("1", "true", "yes", "on")
     os.makedirs(rb.WORK_DIR, exist_ok=True)
     with open(SETTINGS_FILE, "w", encoding="utf-8") as fh:
         json.dump(s, fh, ensure_ascii=False, indent=1)
@@ -58,10 +61,10 @@ def pick_folder(current: str = "") -> dict:
     import subprocess
     import sys
     if sys.platform != "darwin":
-        return {"error": "Выбор папки окном работает на macOS; впиши путь вручную."}
+        return {"error": "The folder picker works on macOS only; type the path instead."}
     start = os.path.expanduser(current) if current and os.path.isdir(os.path.expanduser(current)) \
         else os.path.expanduser("~/Movies")
-    script = (f'POSIX path of (choose folder with prompt "Куда сохранять графику и картинки" '
+    script = (f'POSIX path of (choose folder with prompt "Where to save graphics and images" '
               f'default location (POSIX file "{start}"))')
     r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=600)
     path = r.stdout.strip().rstrip("/")
@@ -138,10 +141,87 @@ class Session:
 
 
 SESSION = Session()
+RENDER = {"running": False, "done": 0, "total": 0, "current": None, "results": []}
+PROXY = {"running": False, "path": None, "error": None, "timeline": None}
+MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2",
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".svg": "image/svg+xml",
+        ".mp4": "video/mp4", ".mov": "video/quicktime", ".m4v": "video/mp4"}
+
+
+def _proxy_dir():
+    return os.path.join(rb.project_paths()["previews"], "proxy")
+
+
+def current_proxy():
+    """Newest proxy video of the current timeline, if any."""
+    try:
+        tl = rb.timeline().GetName()
+    except Exception:
+        tl = None
+    d = _proxy_dir()
+    meta = os.path.join(d, "proxy.json")
+    try:
+        with open(meta, encoding="utf-8") as fh:
+            m = json.load(fh)
+        if m.get("timeline") == tl and os.path.exists(m["path"]):
+            return m
+    except Exception:
+        pass
+    return None
+
+
+def start_proxy():
+    if PROXY["running"]:
+        return False
+
+    def work():
+        PROXY.update(running=True, error=None)
+        try:
+            d = _proxy_dir()
+            old = current_proxy()
+            path = rb.render_timeline_proxy(d)
+            tl = rb.timeline().GetName()
+            with open(os.path.join(d, "proxy.json"), "w", encoding="utf-8") as fh:
+                json.dump({"timeline": tl, "path": path, "made": time.strftime("%H:%M")}, fh)
+            if old and old["path"] != path and os.path.exists(old["path"]):
+                os.unlink(old["path"])
+            PROXY.update(path=path, timeline=tl)
+        except Exception as e:
+            PROXY["error"] = str(e)
+        finally:
+            PROXY["running"] = False
+    threading.Thread(target=work, daemon=True).start()
+    return True
+
+
+def _kit_for(name):
+    return bk.load(rb.WORK_DIR, name)
+
+
+def start_render_all():
+    if RENDER["running"]:
+        return False
+    from . import server as srv
+
+    def prog(i, n, d):
+        RENDER.update(done=i, total=n, current=(d or {}).get("template"))
+
+    def work():
+        RENDER.update(running=True, done=0, total=0, current=None, results=[])
+        try:
+            RENDER["results"] = drafts.render_all(
+                lambda d: srv.render_and_place(d["template"], d["props"], d["t0"], d["t1"], d["track"],
+                                               d["brand"], d["engine"]), prog)
+        except Exception as e:
+            RENDER["results"] = [{"error": str(e)}]
+        finally:
+            RENDER["running"] = False
+    threading.Thread(target=work, daemon=True).start()
+    return True
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.1"
+    server_version = "ResolveMotion/0.0.2"
 
     def log_message(self, *a):  # quiet
         pass
@@ -203,6 +283,41 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"kit": bk.load(rb.WORK_DIR, name)})
             except KeyError as e:
                 return self._json({"error": str(e)}, 404)
+        if u.path == "/api/proxy":
+            m = None
+            try:
+                m = current_proxy()
+            except Exception:
+                pass
+            try:
+                w, h = rb.resolution()
+                fps = rb.fps()
+            except Exception:
+                w, h, fps = 1080, 1920, 30.0
+            return self._json({"proxy": m, "running": PROXY["running"], "error": PROXY["error"],
+                               "size": [w, h], "fps": fps})
+        if u.path == "/api/media":
+            path = parse_qs(u.query).get("path", [""])[0]
+            if not os.path.isfile(path) or not refs_lib.allowed_file(path):
+                return self._json({"error": "not allowed"}, 404)
+            return self._ranged(path, MIME.get(os.path.splitext(path)[1].lower(), "application/octet-stream"))
+        if u.path.startswith("/live/"):
+            parts = u.path.split("/")  # /live/<id>/<file...>
+            did, rel = parts[2], "/".join(parts[3:]) or "index.html"
+            d = drafts.get(did)
+            if not d:
+                return self._json({"error": "no draft"}, 404)
+            base = os.path.realpath(drafts.live_dir(d, _kit_for(d["brand"])))
+            f = os.path.realpath(os.path.join(base, rel))
+            if not f.startswith(base + os.sep) or not os.path.isfile(f):
+                return self._json({"error": "not found"}, 404)
+            return self._file(f, MIME.get(os.path.splitext(f)[1].lower(), "application/octet-stream"))
+        if u.path == "/api/drafts":
+            try:
+                items = drafts.load()
+            except Exception as e:
+                items = []
+            return self._json({"drafts": items, "render": RENDER, "editable": drafts.EDITABLE})
         if u.path == "/api/refs":
             try:
                 return self._json({"refs": refs_lib.list_refs()})
@@ -223,6 +338,40 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, name, ctype):
         return self._file(os.path.join(UI_DIR, name), ctype)
+
+    def _ranged(self, path, ctype):
+        """Serve a file with HTTP Range support (needed for seeking in <video>)."""
+        size = os.path.getsize(path)
+        rng = self.headers.get("Range")
+        start, end = 0, size - 1
+        m = re.match(r"bytes=(\d*)-(\d*)", rng or "")
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = int(m.group(2)) if m.group(2) else size - 1
+            else:
+                start = max(0, size - int(m.group(2)))
+            end = min(end, size - 1)
+        length = end - start + 1
+        self.send_response(206 if m and rng else 200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if m and rng:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        with open(path, "rb") as fh:
+            fh.seek(start)
+            left = length
+            try:
+                while left > 0:
+                    chunk = fh.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     def _file(self, path, ctype):
         with open(path, "rb") as fh:
@@ -269,7 +418,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "bad json"}, 400)
         if u.path == "/api/chat":
             if SESSION.busy:
-                return self._json({"error": "Я ещё работаю над прошлым запросом"}, 409)
+                return self._json({"error": "Still working on the previous request"}, 409)
             msg = (data.get("message") or "").strip()
             refs, links = [], []
             for rid in data.get("refs", []):
@@ -281,10 +430,10 @@ class Handler(BaseHTTPRequestHandler):
                 if r.get("url"):
                     links.append(r["url"])
             if links:
-                msg += "\n\nСсылки на референсы: " + ", ".join(links)
+                msg += "\n\nReference links: " + ", ".join(links)
             if not msg and not refs:
                 return self._json({"error": "empty"}, 400)
-            return self._json({"job": SESSION.start(msg or "Разбери референсы и сделай бренд-кит.", refs)})
+            return self._json({"job": SESSION.start(msg or "Study the attached references and build a brand kit.", refs)})
         if u.path == "/api/cancel":
             if SESSION.engine:
                 SESSION.engine.cancel()
@@ -293,6 +442,20 @@ class Handler(BaseHTTPRequestHandler):
             if SESSION.engine:
                 SESSION.engine.reset()
             return self._json({"ok": True})
+        if u.path == "/api/draft_update":
+            try:
+                return self._json(drafts.update(data["id"], data.get("props"), data.get("t0"), data.get("t1"),
+                                                kit_for=_kit_for, preview=bool(data.get("preview", True))))
+            except KeyError:
+                return self._json({"error": "Draft not found"}, 404)
+        if u.path == "/api/draft_delete":
+            return self._json({"ok": drafts.remove(data.get("id", ""))})
+        if u.path == "/api/drafts_clear":
+            return self._json({"removed": drafts.clear()})
+        if u.path == "/api/proxy_render":
+            return self._json({"started": start_proxy()})
+        if u.path == "/api/drafts_render":
+            return self._json({"started": start_render_all()})
         if u.path == "/api/ref_link":
             try:
                 return self._json(refs_lib.add_link(data.get("url", ""), frame_sheet))
@@ -332,7 +495,7 @@ class Handler(BaseHTTPRequestHandler):
         name = re.sub(r"[^\w.\-]+", "_", name)[:80] or "ref"
         ext = os.path.splitext(name)[1].lower()
         if ext not in IMG_EXT | VID_EXT:
-            return self._json({"error": "Нужна картинка или видео"}, 400)
+            return self._json({"error": "Please drop an image or a video"}, 400)
         os.makedirs(REFS_DIR, exist_ok=True)
         tmp = os.path.join(REFS_DIR, f"incoming_{int(time.time() * 1000)}_{name}")
         with open(tmp, "wb") as fh:
@@ -340,7 +503,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             return self._json(refs_lib.add_file(tmp, name, frame_sheet))
         except Exception as e:
-            return self._json({"error": f"Не смог сохранить референс: {e}"}, 500)
+            return self._json({"error": f"Could not save the reference: {e}"}, 500)
 
 
 def main():

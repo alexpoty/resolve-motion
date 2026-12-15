@@ -215,6 +215,50 @@ def render_timeline_audio(timeout: float = 600) -> str:
     return files[0]
 
 
+def render_timeline_proxy(out_dir: str, max_side: int = 960, timeout: float = 1800) -> str:
+    """Render the whole timeline to a small H.264 MP4 (video + audio) for the panel's live preview."""
+    p = project()
+    tl = timeline()
+    os.makedirs(out_dir, exist_ok=True)
+    name = f"proxy_{int(time.time())}"
+    w, h = resolution()
+    k = max_side / max(w, h)
+    pw, ph = max(2, int(w * k) // 2 * 2), max(2, int(h * k) // 2 * 2)
+    p.SetCurrentRenderMode(1)
+    formats = p.GetRenderFormats() or {}
+    fmt = next((v for k2, v in formats.items() if str(v).lower() == "mp4"), None) \
+        or next((v for k2, v in formats.items() if str(v).lower() == "mov"), None) or "mov"
+    codecs = p.GetRenderCodecs(fmt) or {}
+    order = [v for k2, v in codecs.items() if "264" in (str(k2) + str(v))] + list(codecs.values())
+    if not any(p.SetCurrentRenderFormatAndCodec(fmt, c) for c in order or [""]):
+        raise ResolveError(f"Could not set render format {fmt}")
+    p.SetRenderSettings({"SelectAllFrames": True, "ExportVideo": True, "ExportAudio": True,
+                         "FormatWidth": pw, "FormatHeight": ph, "TargetDir": out_dir, "CustomName": name})
+    job = p.AddRenderJob()
+    if not job:
+        raise ResolveError("AddRenderJob failed")
+    try:
+        p.StartRendering([job], False)
+        t0 = time.time()
+        while p.IsRenderingInProgress():
+            if time.time() - t0 > timeout:
+                p.StopRendering()
+                raise ResolveError("Preview video render timed out")
+            time.sleep(0.5)
+        st = p.GetRenderJobStatus(job) or {}
+        if str(st.get("JobStatus", "")).lower() not in ("complete", "completed"):
+            raise ResolveError(f"Render failed: {st}")
+    finally:
+        try:
+            p.DeleteRenderJob(job)
+        except Exception:
+            pass
+    files = sorted(glob.glob(os.path.join(out_dir, name + "*")))
+    if not files:
+        raise ResolveError("Render finished but no file found")
+    return files[0]
+
+
 # ------------------------------------------------------------- media pool
 def _mp_folder(name: str):
     mp = project().GetMediaPool()

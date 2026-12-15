@@ -127,7 +127,7 @@ def _download_video(url: str, base: str) -> str | None:
 def add_link(url: str, frame_sheet) -> dict:
     url = url.strip()
     if not re.match(r"^https?://", url):
-        raise ValueError("Нужна ссылка, начинающаяся с http:// или https://")
+        raise ValueError("Paste a link starting with http:// or https://")
     host = re.sub(r"^https?://(www\.)?", "", url).split("/")[0].lower()
     stamp = int(time.time() * 1000) % 10**8
     safe_host = re.sub(r"[^\w.-]+", "_", host)[:40]
@@ -142,5 +142,5 @@ def add_link(url: str, frame_sheet) -> dict:
         return _add({"name": host, "kind": "site", "url": url, "preview": shot})
     # nothing could be fetched: keep the link itself so it isn't lost
     return _add({"name": host, "kind": "link", "url": url, "preview": None,
-                 "note": "Не удалось открыть ссылку (закрытый аккаунт или нет доступа). "
-                         "Сделай скриншот или скачай видео и перетащи файл."})
+                 "note": "Couldn't open this link (private account or no access). "
+                         "Take a screenshot or download the video and drop the file here."})
