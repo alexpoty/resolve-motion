@@ -177,17 +177,19 @@ def render_timeline_audio(timeout: float = 600) -> str:
     os.makedirs(out_dir, exist_ok=True)
     name = f"mix_{int(time.time())}"
     p.SetCurrentRenderMode(1)
+    # GetRenderFormats() -> {"Wave": "wav", ...}; SetCurrentRenderFormatAndCodec wants the short name ("wav").
     formats = p.GetRenderFormats() or {}
-    fmt = next((k for k, v in formats.items() if str(v).lower() == "wav"), None) \
-        or next((k for k in formats if "wav" in k.lower()), None) or "mov"
-    codecs = p.GetRenderCodecs(fmt) or {}
+    names = [str(v) for v in formats.values()]
+    cands = [n for n in names if n.lower() == "wav"] + [n for n in names if n.lower() in ("mov", "mp4")] + ["wav"]
     ok = False
-    for c in list(codecs.values()) or [""]:
-        if p.SetCurrentRenderFormatAndCodec(fmt, c):
+    for fmt in cands:
+        codecs = p.GetRenderCodecs(fmt) or {}
+        order = [v for k, v in codecs.items() if "pcm" in (str(k) + str(v)).lower()] + list(codecs.values())
+        if any(p.SetCurrentRenderFormatAndCodec(fmt, c) for c in order or [""]):
             ok = True
             break
     if not ok:
-        raise ResolveError(f"Could not set render format {fmt}")
+        return _audio_from_proxy(out_dir, name)
     p.SetRenderSettings({"SelectAllFrames": True, "ExportVideo": False, "ExportAudio": True,
                          "TargetDir": out_dir, "CustomName": name})
     job = p.AddRenderJob()
@@ -212,7 +214,26 @@ def render_timeline_audio(timeout: float = 600) -> str:
     files = sorted(glob.glob(os.path.join(out_dir, name + "*")))
     if not files:
         raise ResolveError("Render finished but no file found")
+    if not files[0].lower().endswith(".wav"):  # rendered into a video container -> pull the audio out
+        return _to_wav(files[0], os.path.join(out_dir, name + ".wav"))
     return files[0]
+
+
+def _to_wav(src: str, dst: str) -> str:
+    import subprocess
+    import imageio_ffmpeg
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-v", "error", "-i", src, "-vn", "-ac", "1",
+                    "-ar", "16000", "-c:a", "pcm_s16le", dst], check=True, timeout=600)
+    return dst
+
+
+def _audio_from_proxy(out_dir: str, name: str) -> str:
+    """Fallback when no audio-only format can be set: render the small preview video, take its audio."""
+    try:
+        vid = render_timeline_proxy(out_dir)
+    except Exception as e:
+        raise ResolveError(f"Could not render timeline audio (no usable render format): {e}")
+    return _to_wav(vid, os.path.join(out_dir, name + ".wav"))
 
 
 def render_timeline_proxy(out_dir: str, max_side: int = 960, timeout: float = 1800) -> str:
@@ -394,7 +415,14 @@ def add_graphic(graph: "fx.FusionGraph", t0: float, t1: float, track: int | None
     """Put a graphic on its own track from t0 to t1 (timeline seconds)."""
     track = ensure_track(track)
     it = place_clip(holder_item(), t0, t1 - t0, track)
-    res = apply_graph(it, graph)
+    try:
+        res = apply_graph(it, graph)
+    except Exception:
+        try:  # never leave an empty placeholder clip behind
+            timeline().DeleteClips([it], False)
+        except Exception:
+            pass
+        raise
     s, e = item_times(it)
     res.update({"track": track, "start_sec": round(s, 3), "end_sec": round(e, 3)})
     if abs(e - t1) > 2 / fps():

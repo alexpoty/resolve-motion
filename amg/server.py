@@ -485,11 +485,12 @@ def eg_list(items: list[dict], end_sec: float, x: float = 0.5, y_top: float = 0.
     "start": 3.0, "highlight": [..]}]. colored=True uses the brand palette per item, False uses
     the surface color. direction: right | left | up | down (where items slide from)."""
     t0 = min(i["start"] for i in items)
-    if renderer == "remotion":
+    if renderer in ("auto", "remotion", "hyperframes"):
         rel = [{**i, "start": round(i["start"] - t0 + 0.05, 3)} for i in items]
         return _remotion_overlay("List", {"items": rel, "y": y_top, "x": x, "colored": colored,
                                           "from": direction if direction in ("left", "right", "up") else "right",
-                                          "numbered": numbered, "sizePx": size_px}, t0, end_sec, track, brand)
+                                          "numbered": numbered, "sizePx": size_px}, t0, end_sec, track, brand,
+                                 renderer)
     k = _kit(brand)
     return _overlay(lambda fr: ex.list_items(fr, k, items, end_sec, x, y_top, colored=colored,
                                              direction=direction, size_px=size_px), t0, end_sec, track)
