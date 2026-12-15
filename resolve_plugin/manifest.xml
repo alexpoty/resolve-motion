@@ -3,7 +3,7 @@
     <Plugin>
         <Id>com.resolvemotion.panel</Id>
         <Name>Resolve Motion</Name>
-        <Version>0.3.0</Version>
+        <Version>0.0.1</Version>
         <Description>Motion graphics for explainer videos, made by Claude</Description>
         <FilePath>main.js</FilePath>
     </Plugin>

@@ -1,2 +1,2 @@
-{ "name": "resolvemotion-hyperframes", "private": true, "version": "0.1.0",
+{ "name": "resolvemotion-hyperframes", "private": true, "version": "0.0.1",
   "dependencies": { "hyperframes": "0.10.45", "gsap": "^3.15.0" } }

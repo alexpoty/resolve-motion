@@ -141,7 +141,7 @@ SESSION = Session()
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.3"
+    server_version = "ResolveMotion/0.0.1"
 
     def log_message(self, *a):  # quiet
         pass
