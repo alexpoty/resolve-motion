@@ -401,7 +401,7 @@ def test_remotion_tools_place_clips(monkeypatch=None):
         r1 = srv.eg_headline("Nobody cares what you", "sell", 2, 5, keyword_sec=2.6, renderer="remotion")
         r2 = srv.eg_list([{"text": "A", "start": 3}, {"text": "B", "start": 3.5}], 6, renderer="remotion")
         img = os.path.join(tempfile.mkdtemp(), "pic.png"); open(img, "wb").write(rb._transparent_png(4, 4))
-        r3 = srv.eg_image_card(img, 1, 3, frame="polaroid")
+        r3 = srv.eg_image_card(img, 1, 3, frame="polaroid", renderer="remotion")
         r4 = srv.eg_caption("hi there", 1, 2, highlight=["hi"], highlight_style="marker", renderer="remotion")
     finally:
         rr.render_clip = orig

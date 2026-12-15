@@ -108,6 +108,23 @@ def add(template: str, props: dict, t0: float, t1: float, track, brand, engine: 
     return d
 
 
+def set_look(look: str) -> int:
+    """Switch every draft to a look (clean | trend). Templates HyperFrames has move to HyperFrames."""
+    from . import hyperframes_render as hfr
+    n = 0
+    with _lock:
+        items = load()
+        for d in items:
+            if d["template"] in hfr.TEMPLATES:
+                d["engine"] = "hyperframes"
+                d["props"]["look"] = look
+                d["rev"] = d.get("rev", 0) + 1
+                d["stale"] = True
+                n += 1
+        _save(items)
+    return n
+
+
 def update(did: str, props: dict | None = None, t0: float | None = None, t1: float | None = None, kit_for=None,
            preview: bool = True) -> dict:
     with _lock:
@@ -181,7 +198,9 @@ def live_dir(d: dict, kit: dict) -> str:
     """Build (or reuse) the HyperFrames page of a draft for live playback in the panel."""
     import hashlib
     from . import hyperframes_render as hfr
-    key = hashlib.sha1(json.dumps([d["template"], d["props"], d["t1"] - d["t0"], d["size"], kit],
+    tpl = os.path.join(hfr.HF_DIR, "templates.js")
+    ver = os.path.getmtime(tpl) if os.path.exists(tpl) else 0
+    key = hashlib.sha1(json.dumps([d["template"], d["props"], d["t1"] - d["t0"], d["size"], kit, ver],
                                   sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:10]
     dest = os.path.join(rb.project_paths()["previews"], "live", f"{d['id']}_{key}")
     if not os.path.exists(os.path.join(dest, "index.html")):

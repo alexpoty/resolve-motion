@@ -18,7 +18,22 @@ _DEV = os.path.normpath(os.path.join(HERE, "..", "hyperframes"))
 HF_DIR = os.environ.get("AMG_HYPERFRAMES_DIR") or (
     _DEV if os.path.isfile(os.path.join(_DEV, "templates.js"))
     else os.path.expanduser("~/Movies/ResolveMotion/hyperframes"))
-TEMPLATES = ["Caption", "Headline", "Stack", "Kinetic", "List"]
+TEMPLATES = ["Caption", "Headline", "Stack", "Kinetic", "List", "ImageCard"]
+LOOKS = {
+    # calm editorial look: one clean sans
+    "clean": {"sans": {"family": "Inter", "style": "SemiBold"}, "display": {"family": "Inter", "style": "ExtraBold"}},
+    # creator/trend look: heavy sans + italic serif accents
+    "trend": {"sans": {"family": "Inter", "style": "Black"}, "display": {"family": "Instrument Serif", "style": "Italic"}},
+}
+
+
+def apply_look(kit: dict, look: str | None) -> dict:
+    """Kit copy with the look's fonts (brand colors stay). look: clean | trend."""
+    look = look if look in LOOKS else "clean"
+    k = json.loads(json.dumps(kit))
+    k.setdefault("fonts", {}).update(json.loads(json.dumps(LOOKS[look])))
+    k["fonts"].pop("sans_regular", None)
+    return k
 
 
 class RenderError(RuntimeError):
@@ -57,6 +72,14 @@ def build_project(template: str, props: dict, kit: dict, width: int, height: int
     if template not in TEMPLATES:
         raise RenderError(f"Unknown HyperFrames template {template}. Available: {TEMPLATES}")
     os.makedirs(dest, exist_ok=True)
+    kit = apply_look(kit, props.get("look"))
+    src = props.get("src")
+    if src and not str(src).startswith(("http://", "https://", "data:")):
+        full = src if os.path.isabs(src) else os.path.join(rr.REMOTION_DIR, "public", src)
+        if os.path.exists(full):
+            name = "img" + os.path.splitext(full)[1].lower()
+            shutil.copyfile(full, os.path.join(dest, name))
+            props = {**props, "src": name}
     for f in ("templates.js", "base.css"):
         shutil.copyfile(os.path.join(HF_DIR, f), os.path.join(dest, f))
     gs = os.path.join(HF_DIR, "gsap.min.js")

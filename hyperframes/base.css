@@ -8,3 +8,6 @@ html,body{overflow:hidden;background:transparent}
 .w b{font-weight:inherit;position:relative}
 .hl{padding:0 0.12em}
 .mk{position:absolute;left:0;right:0;top:0.08em;bottom:0.02em;border-radius:0.14em;transform-origin:left center;transform:scaleX(0)}
+.hlT{padding:0 0.18em;margin:0 0.04em}
+.hlT .mk{top:-0.02em;bottom:-0.06em;left:-0.04em;right:-0.04em}
+.shine{position:absolute;top:-20%;bottom:-20%;left:0;width:35%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.55),transparent);transform:skewX(-18deg);pointer-events:none}

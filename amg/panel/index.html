@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Resolve Motion v0.0.2</title>
+<title>Resolve Motion v0.0.3</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
@@ -163,7 +163,7 @@
 <body>
 <header>
   <div class="top">
-    <span class="dot" id="dot"></span><span class="logo">Resolve Motion <small style="opacity:.5;font-weight:400">v0.0.2</small></span>
+    <span class="dot" id="dot"></span><span class="logo">Resolve Motion <small style="opacity:.5;font-weight:400">v0.0.3</small></span>
     <span id="where">connecting…</span>
     <button class="icon" id="newchat" title="New chat">↺</button>
   </div>
@@ -217,6 +217,7 @@
         <button class="play" id="pplay" title="Play / pause (Space)">▶</button>
         <span class="t" id="ptime">0:00.0 / 0:00.0</span>
         <button class="btn" id="pproxy" title="Save the timeline as a small video for this preview">Refresh video</button>
+        <div class="chips" id="lookchips" title="Graphics style for all graphics"><button class="chip" data-v="clean">Clean</button><button class="chip" data-v="trend">Trend</button></div>
         <button class="btn primary" id="prender">Render all</button>
       </div>
       <div id="stagewrap"><div id="pstage"><div class="bgfill" id="pbg">No timeline video yet.<br>Press “Refresh video” to load it (renders a small copy once).</div></div></div>
@@ -290,6 +291,9 @@
 
       <h3>Preview</h3>
       <label class="toggle"><input type="checkbox" id="preview_first"> Preview before render: graphics appear as drafts you can edit, then “Render all”</label>
+      <h3>Graphics style</h3>
+      <div class="chips" id="setlookchips"><button class="chip" data-v="clean">Clean · calm white cards</button><button class="chip" data-v="trend">Trend · bold, glow, stickers</button></div>
+      <input id="look" type="hidden">
       <h3>Animation engine</h3>
       <div class="chips" id="enginechips"><button class="chip" data-v="hyperframes">HyperFrames · smoother</button><button class="chip" data-v="remotion">Remotion</button></div>
       <input id="motion_engine" type="hidden">
@@ -760,8 +764,10 @@ $("#brandSave").onclick = async () => {
 };
 
 // ---------------- settings
-const FIELDS = ["model_subscription", "model_api", "effort", "api_key", "image_dirs", "motion_engine", "save_dir"];
+const FIELDS = ["model_subscription", "model_api", "effort", "api_key", "image_dirs", "motion_engine", "save_dir", "look"];
 chipGroup("#enginechips", v => $("#motion_engine").value = v);
+chipGroup("#setlookchips", v => $("#look").value = v);
+chipGroup("#lookchips", async v => { await post("/api/drafts_look", { look: v }); pickChip("#setlookchips", v); $("#look").value = v; loadDrafts(); });
 async function loadSettings() {
   const s = await refresh(); if (!s) return;
   const st = s.settings;
@@ -770,6 +776,7 @@ async function loadSettings() {
   FIELDS.forEach(k => $("#" + k).value = st[k] || "");
   $("#preview_first").checked = st.preview_first !== false;
   $("#motion_engine").value = st.motion_engine || "hyperframes"; pickChip("#enginechips", $("#motion_engine").value);
+  $("#look").value = st.look || "clean"; pickChip("#setlookchips", $("#look").value); pickChip("#lookchips", $("#look").value);
   $("#savepath").textContent = st.save_dir || "~/Movies/ResolveMotion (default)";
   if (s.paths?.root) $("#tree").innerHTML = `${esc(s.paths.root)}/<br>&nbsp;&nbsp;renders/ · final graphics (.mov)<br>&nbsp;&nbsp;assets/images · assets/icons<br>&nbsp;&nbsp;references/ · reference files and links<br>&nbsp;&nbsp;previews/ · preview frames and drafts`;
   $("#ccState").textContent = s.claude_code ? "Claude found ✓" : "Claude not found";
@@ -791,7 +798,7 @@ $("#pickDir").onclick = async () => {
 };
 $("#openSave").onclick = () => post("/api/open_folder", { which: "root" });
 
-refresh().then(() => { loadRefs(); loadDrafts(); }); setInterval(refresh, 15000);
+refresh().then((s) => { loadRefs(); loadDrafts(); pickChip("#lookchips", s?.settings?.look || "clean"); }); setInterval(refresh, 15000);
 if (["clients", "settings", "preview"].includes(location.hash.slice(1))) showTab(location.hash.slice(1));
 </script>
 </body>

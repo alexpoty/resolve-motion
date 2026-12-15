@@ -393,6 +393,8 @@ def _remotion_overlay(template: str, props: dict, t0: float, t1: float, track: i
     """Make a graphic. In preview mode (panel setting, default on) it becomes a DRAFT with a still
     preview that the user approves in the panel; otherwise it is rendered and placed right away."""
     eng = _pick_engine(template, renderer or getattr(_RENDERER, "value", "auto"))
+    if eng == "hyperframes":
+        props = {**props, "look": props.get("look") or _panel_setting("look", "clean")}
     if _panel_setting("preview_first", True) and not getattr(_RENDERER, "final", False):
         d = drafts.add(template, props, t0, t1, track, brand, eng, _kit(brand))
         return {"ok": True, "draft": d["id"], "template": template, "start_sec": d["t0"], "end_sec": d["t1"],
@@ -593,7 +595,7 @@ def eg_focus_brackets(start_sec: float, end_sec: float, x: float = 0.5, y: float
 def eg_image_card(source: str, start_sec: float, end_sec: float, x: float = 0.5, y: float = 0.6,
                   w: float = 0.62, frame: str = "card", tilt: float = 0.0, caption: str | None = None,
                   float_px: float = 6.0, keyword: str = "", credits: dict | None = None,
-                  brand: str | None = None, track: int | None = None) -> dict:
+                  renderer: str = "auto", brand: str | None = None, track: int | None = None) -> dict:
     """Image as a designed element: rounded card with shadow, polaroid, or phone frame, springing in,
     slow Ken Burns zoom, gentle float. source: local path or URL (downloaded to the project folder).
     frame: card | polaroid | phone | none. tilt in degrees."""
@@ -607,7 +609,8 @@ def eg_image_card(source: str, start_sec: float, end_sec: float, x: float = 0.5,
             raise rb.ResolveError(f"File not found: {path}")
     src = rr.stage_asset(path)
     res = _remotion_overlay("ImageCard", {"src": src, "x": x, "y": y, "w": w, "frame": frame, "tilt": tilt,
-                                          "caption": caption, "floatPx": float_px}, start_sec, end_sec, track, brand)
+                                          "caption": caption, "floatPx": float_px}, start_sec, end_sec, track, brand,
+                             renderer)
     res["image"] = path
     return res
 

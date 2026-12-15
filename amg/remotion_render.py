@@ -71,7 +71,7 @@ def ensure_google_font(family: str) -> list:
             return json.load(fh)
     q = urllib.parse.quote(family)
     css = None
-    for v in (":ital,wght@0,100..900;1,100..900", ":wght@100..900", ":wght@200..900", ":wght@300..900",
+    for v in (":ital,wght@0,100..900;1,100..900", ":ital@0;1", ":wght@100..900", ":wght@200..900", ":wght@300..900",
               ":wght@400..900", ":wght@300..800", ":wght@400..800", ":wght@400;700;900", ":wght@400;700", ""):
         try:
             req = urllib.request.Request(f"https://fonts.googleapis.com/css2?family={q}{v}&display=block",

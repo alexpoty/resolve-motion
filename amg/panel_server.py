@@ -33,7 +33,7 @@ VID_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 
 DEFAULT_SETTINGS = {"engine": "subscription", "model_subscription": "", "model_api": "claude-opus-5-5",
                     "effort": "medium", "api_key": "", "image_dirs": "",
-                    "motion_engine": "hyperframes", "save_dir": "", "preview_first": True}
+                    "motion_engine": "hyperframes", "save_dir": "", "preview_first": True, "look": "clean"}
 
 
 def load_settings() -> dict:
@@ -221,7 +221,7 @@ def start_render_all():
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.2"
+    server_version = "ResolveMotion/0.0.3"
 
     def log_message(self, *a):  # quiet
         pass
@@ -450,6 +450,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "Draft not found"}, 404)
         if u.path == "/api/draft_delete":
             return self._json({"ok": drafts.remove(data.get("id", ""))})
+        if u.path == "/api/drafts_look":
+            look = "trend" if data.get("look") == "trend" else "clean"
+            save_settings({"look": look})
+            return self._json({"look": look, "changed": drafts.set_look(look)})
         if u.path == "/api/drafts_clear":
             return self._json({"removed": drafts.clear()})
         if u.path == "/api/proxy_render":
