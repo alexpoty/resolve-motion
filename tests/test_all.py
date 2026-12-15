@@ -1,0 +1,460 @@
+"""Offline tests: audio analysis, Fusion .setting syntax (parsed by a real Lua), and the
+MCP tools against a fake Resolve. Run: python -m pytest tests  (needs numpy, lupa)."""
+import os, sys, json, wave, tempfile, urllib.parse, urllib.error
+import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ["AMG_WORK_DIR"] = tempfile.mkdtemp()
+
+from amg import audio as au, fusion as fx
+
+SR = 22050
+
+def make_track(path, dur=12.0, bpm=120):
+    t = np.arange(int(SR * dur)) / SR
+    y = np.zeros_like(t)
+    for k in np.arange(0.5, dur - 0.5, 60 / bpm):
+        i = int(k * SR); n = int(0.2 * SR); tt = np.arange(n) / SR
+        y[i:i + n] += 0.8 * np.sin(2 * np.pi * (50 + 90 * np.exp(-tt * 30)) * tt) * np.exp(-tt * 18)
+    y += 0.05 * np.sin(2 * np.pi * 3000 * t) * (t > 6)
+    pcm = (np.clip(y, -1, 1) * 32767).astype("<i2")
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR); w.writeframes(pcm.tobytes())
+    return path
+
+def lua_parse(text):
+    from lupa import LuaRuntime
+    L = LuaRuntime()
+    L.execute("""
+      local function ctor(kind) return function(t) t.__kind = kind; return t end end
+      setmetatable(_G, {__index = function(_, k) return ctor(k) end})
+      function ordered() return function(t) return t end end
+    """)
+    tbl = L.eval("(function() return " + text + " end)()")
+    return tbl
+
+def test_audio_beats():
+    p = make_track(os.path.join(tempfile.mkdtemp(), "t.wav"))
+    a = au.analyze(p, 25.0)
+    assert 115 < a.tempo < 125, a.tempo
+    d = np.diff(a.beats)
+    assert abs(np.median(d) - 0.5) < 0.03
+    assert len(a.curves["bass"]) == 300
+    assert len(a.spectrum) == 300 and len(a.spectrum[0]) == 16
+    assert max(a.curves["high"][200:]) > max(a.curves["high"][:100])
+
+def _check_graph(g):
+    txt = g.setting_text()
+    import re as _re
+    defs = _re.findall(r"^\t\t(\w+) = \w+ \{", txt, _re.M)
+    assert len(defs) == len(set(defs)), "duplicate tool names"
+    tbl = lua_parse(txt)
+    names = list(tbl["Tools"].keys())
+    assert g.output in names
+    # every SourceOp must point at a tool inside the graph
+    import re
+    for op in re.findall(r'SourceOp = "([^"]+)"', txt):
+        assert op in names, op
+    return tbl
+
+def test_effects_parse():
+    a = au.analyze_signal(np.random.randn(SR * 6).astype(np.float32) * 0.1, SR, 25.0)
+    beats = [0.5, 1.0, 1.5, 2.0]
+    gs = [
+        fx.pulse_shape(a.curves["bass"], 25, 0, 6),
+        fx.beat_flash(beats, 25, 0, 6),
+        fx.eq_bars(a.spectrum, 25, 0, 6),
+        fx.text_pops([{"text": "Привет", "start": 0.5, "end": 1.2}, {"text": 'say "hi"', "start": 1.2, "end": 2}],
+                     25, 0, accent_words=["привет"]),
+        fx.clip_zoom_shake(a.curves["bass"], beats, 25, 0, 6),
+        fx.image_anim(50, "pop"), fx.image_anim(50, "slide_up"), fx.image_anim(50, "kenburns"),
+    ]
+    for g in gs:
+        _check_graph(g)
+    # offset shifts keyframes
+    g = fx.beat_flash(beats, 25, 0, 6).offset(100)
+    tbl = _check_graph(g)
+    spl = [v for k, v in tbl["Tools"].items() if v["__kind"] == "BezierSpline"][0]
+    assert min(spl["KeyFrames"].keys()) == 100
+
+def test_decimate():
+    v = list(np.linspace(0, 1, 100))
+    k = fx.decimate(v, 0, 0.01)
+    assert len(k) == 2 and k[-1] == (99, 1.0)
+
+# ------------------------------------------------------------ fake Resolve
+class FakeComp:
+    def __init__(self): self.tools = {"MediaIn1", "MediaOut1"}; self.scripts = []
+    def GetAttrs(self): return {"COMPN_GlobalStart": 0}
+    def Execute(self, s):
+        self.scripts.append(s)
+        import re
+        path = re.search(r"bmd.readfile\(\[\[(.+?)\]\]\)", s).group(1)
+        tbl = lua_parse(open(path, encoding="utf-8").read())
+        self.tools |= set(tbl["Tools"].keys())
+    def FindTool(self, n): return object() if n in self.tools else None
+
+class FakeItem:
+    def __init__(self, name, start, end): self.name, self.s, self.e, self.comps = name, start, end, []
+    def GetName(self): return self.name
+    def GetStart(self): return self.s
+    def GetEnd(self): return self.e
+    def GetFusionCompCount(self): return len(self.comps)
+    def GetFusionCompByIndex(self, i): return self.comps[i - 1]
+    def AddFusionComp(self): self.comps.append(FakeComp()); return self.comps[-1]
+
+class FakeMPItem:
+    def __init__(self, p): self.p = p
+    def GetClipProperty(self, k): return self.p
+    def GetName(self): return os.path.basename(self.p)
+
+class FakeFolder:
+    def __init__(self, n): self.n, self.subs, self.clips = n, [], []
+    def GetName(self): return self.n
+    def GetSubFolderList(self): return self.subs
+    def GetClipList(self): return self.clips
+
+class FakeTL:
+    def __init__(self): self.tracks = {"video": [[FakeItem("shot.mov", 86400, 86400 + 250)]], "audio": [[]], "subtitle": []}
+    def GetName(self): return "TL"
+    def GetSetting(self, k): return "25"
+    def GetStartFrame(self): return 86400
+    def GetEndFrame(self): return 86400 + 300
+    def GetTrackCount(self, k): return len(self.tracks[k])
+    def GetTrackName(self, k, i): return f"{k}{i}"
+    def GetItemListInTrack(self, k, i): return self.tracks[k][i - 1]
+    def AddTrack(self, k): self.tracks[k].append([]); return True
+
+class FakeMP:
+    def __init__(self, tl): self.tl, self.root, self.cur = tl, FakeFolder("Master"), None
+    def GetRootFolder(self): return self.root
+    def AddSubFolder(self, parent, n): f = FakeFolder(n); parent.subs.append(f); return f
+    def SetCurrentFolder(self, f): self.cur = f; return True
+    def ImportMedia(self, paths):
+        items = [FakeMPItem(p) for p in paths]; self.cur.clips += items; return items
+    def AppendToTimeline(self, infos):
+        out = []
+        for i in infos:
+            it = FakeItem(i["mediaPoolItem"].GetName(), i["recordFrame"], i["recordFrame"] + i["endFrame"] - i["startFrame"] + 1)
+            self.tl.tracks["video"][i["trackIndex"] - 1].append(it); out.append(it)
+        return out
+
+class FakeProject:
+    def __init__(self): self.tl = FakeTL(); self.mp = FakeMP(self.tl)
+    def GetName(self): return "Proj"
+    def GetCurrentTimeline(self): return self.tl
+    def GetMediaPool(self): return self.mp
+    def GetSetting(self, k): return {"timelineResolutionWidth": "1920", "timelineResolutionHeight": "1080"}.get(k, "25")
+
+class FakeResolve:
+    def __init__(self): self.p = FakeProject()
+    def GetProductName(self): return "DaVinci Resolve Studio"
+    def GetVersionString(self): return "20.3"
+    def GetProjectManager(self): return self
+    def GetCurrentProject(self): return self.p
+
+def test_server_flow():
+    from amg import resolve_bridge as rb, server as srv
+    fake = FakeResolve()
+    rb._resolve = fake
+    wav = make_track(os.path.join(tempfile.mkdtemp(), "song.wav"))
+    r = srv.analyze_audio(path=wav, timeline_offset_sec=1.0)
+    assert "error" not in r, r
+    assert r["first_beats"][0] >= 1.0
+    for res in [srv.add_pulse_shape(start_sec=1, end_sec=5),
+                srv.add_beat_flash(events="beats"),
+                srv.add_eq_bars(start_sec=2, end_sec=8),
+                srv.add_text_pops([{"text": "БАС", "start": 2, "end": 3}]),
+                srv.add_clip_zoom_shake(clip_track=1, at_sec=2)]:
+        assert "error" not in res, res
+    st = srv.resolve_status(); assert st["fps"] == 25.0
+    info = srv.timeline_info(); assert len([t for t in info["tracks"] if t["type"] == "video"]) == 5
+    img = os.path.join(tempfile.mkdtemp(), "sunset beach.png"); open(img, "wb").write(rb._transparent_png(4, 4))
+    found = srv.find_images("beach", sources=["local"], folders=[os.path.dirname(img)])
+    assert found["results"][0]["path"] == img
+    res = srv.place_image(img, at_sec=3, duration_sec=2, animation="pop", keyword="beach")
+    assert "error" not in res and res["start_sec"] == 3.0, res
+    ev = srv.get_audio_events("downbeats", 0, 6); assert ev["count"] >= 1
+
+def test_exec_scripts_are_valid_lua():
+    from lupa import LuaRuntime
+    from amg import resolve_bridge as rb, server as srv
+    rb._resolve = FakeResolve()
+    wav = make_track(os.path.join(tempfile.mkdtemp(), "s.wav"))
+    srv.analyze_audio(path=wav)
+    srv.add_clip_zoom_shake(clip_track=1, at_sec=1)
+    srv.add_beat_flash()
+    L = LuaRuntime()
+    comps = [c for t in rb.timeline().tracks["video"] for it in t for c in it.comps]
+    for c in comps:
+        for s in c.scripts:
+            ok = L.eval("function(s) local f, e = load(s); return e end")(s)
+            assert ok is None, ok
+
+def test_tools_registered():
+    import asyncio
+    from amg import server as srv
+    tools = asyncio.run(srv.mcp.list_tools())
+    names = {t.name for t in tools}
+    assert {"analyze_audio", "add_pulse_shape", "place_image", "find_images"} <= names
+
+def test_explainer_templates_parse():
+    from amg import explainer as ex, brand
+    kit = brand.load(os.environ["AMG_WORK_DIR"])
+    fr = ex.Frame(1080, 1920, 30.0, t_clip=2.0)
+    gs = [
+        ex.caption_pill(fr, kit, "Don't wait until it's too late. Let's rebuild your credit together today",
+                        3, 6, highlight=["too", "late."]),
+        ex.caption_pill(fr, kit, "Привет", 2, 4, style="accent"),
+        ex.caption_pill(fr, kit, "plain", 2, 4, style="plain"),
+        ex.list_items(fr, kit, [{"text": "Late payments", "start": 3}, {"text": "Collections", "start": 3.8},
+                                {"text": "Bankruptcy", "start": 4.2}], 6),
+        ex.big_word(fr, kit, "Denied", 2, 4),
+        ex.lower_third(fr, kit, "Oleksandr", "Video editor", 2, 5),
+        ex.counter(fr, kit, 12500, 2, 5, label="подписчиков", suffix="+"),
+        ex.focus_brackets(fr, kit, 2, 3),
+        ex.headline(fr, kit, "Nobody cares what you", "sell", 2, 5),
+        ex.caption_pill(fr, brand.load(os.environ["AMG_WORK_DIR"], "dark_neon"), "glass card", 2, 5, style="glass", float_px=8),
+        ex.speaker_card(fr, kit, 10, t_in=3, t_out=8),
+        ex.speaker_card(fr, kit, 10),
+        ex.punch_in(fr, 3, 5),
+        ex.focus_blur(fr, 3, 5),
+    ]
+    for g in gs:
+        _check_graph(g)
+    g = ex.counter(fr, kit, 100, 2, 5).offset(500)
+    assert "__OFF__" not in g.setting_text() and "500 +" in g.setting_text()
+    assert "__OFF__" not in ex.counter(fr, kit, 100, 2, 5).setting_text()
+
+def test_counter_expression_runs_in_lua():
+    from lupa import LuaRuntime
+    from amg import explainer as ex, brand
+    kit = brand.load(os.environ["AMG_WORK_DIR"])
+    g = ex.counter(ex.Frame(1080, 1920, 30.0), kit, 12500.5, 0, 5, decimals=0, prefix="$")
+    tbl = lua_parse(g.setting_text())
+    num = [v for k, v in tbl["Tools"].items() if "_Num" in k][0]
+    expr = num["Inputs"]["StyledText"]["Expression"]
+    L = LuaRuntime()
+    f = L.eval("function(src, t) local fn = load('local time = ...; ' .. src:sub(2)); "
+               "Text = function(s) return s end; return fn(t) end")
+    assert f(expr, 100) == "$12 500" or f(expr, 100) == "$12 501", f(expr, 100)
+    assert f(expr, 0) == "$0"
+
+def test_brand_save_and_activate():
+    from amg import brand
+    d = os.environ["AMG_WORK_DIR"]
+    brand.save(d, "client a", {"colors": {"accent": "#ff0000"}, "fonts": {"sans": {"family": "Inter", "style": "Bold"}}})
+    k = brand.activate(d, "client a")
+    assert k["colors"]["accent"] == "#ff0000" and k["colors"]["surface"] == "#121214"
+    assert brand.load(d)["fonts"]["sans"]["family"] == "Inter"
+    assert "client a" in brand.list_brands(d)
+
+def test_server_explainer_flow():
+    from amg import resolve_bridge as rb, server as srv
+    rb._resolve = FakeResolve()
+    calls = [
+        srv.brand_save("client b", {"colors": {"accent": "#00ff88"}}),
+        srv.brand_show(),
+        srv.eg_caption("Don't wait until it's too late", 1, 3, highlight=["late"], renderer="fusion"),
+        srv.eg_list([{"text": "Car", "start": 1}, {"text": "Home", "start": 1.5}], 4, renderer="fusion"),
+        srv.eg_big_word("Denied", 0, 2, renderer="fusion"),
+        srv.eg_lower_third("Олександр", "Монтажёр", 2, 5, renderer="fusion"),
+        srv.eg_counter(12500, 3, 6, prefix="$", renderer="fusion"),
+        srv.eg_focus_brackets(1, 2, renderer="fusion"),
+        srv.eg_headline("Nobody cares what you", "sell", 1, 4, keyword_sec=2, renderer="fusion"),
+        srv.brand_save("neon client", {"colors": {"accent": "#ff00ff"}}, base="dark_neon"),
+        srv.eg_caption("glass", 1, 3, style="glass", float_px=8, renderer="fusion"),
+        srv.eg_speaker_card(1, 0.5, start_sec=1, end_sec=7),
+        srv.eg_punch_in(2, 4),
+        srv.eg_focus_blur(2, 4),
+        srv.list_fonts("x"),
+    ]
+    for c in calls:
+        assert "error" not in c, c
+    assert calls[1]["kit"]["colors"]["accent"] == "#00ff88"
+    # clip effects chained into the same comp of the speaker clip
+    clip = rb.timeline().tracks["video"][0][0]
+    assert len(clip.comps) == 1 and len(clip.comps[0].scripts) == 3
+
+def test_stream_json_parser():
+    from amg import engines
+    class E: session_id = None
+    e = E()
+    lines = [
+        json.dumps({"type": "system", "subtype": "init", "session_id": "s1"}),
+        json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Ок"},
+                    {"type": "tool_use", "name": "mcp__resolve-motion__eg_caption", "input": {"text": "x"}}]}}),
+        json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "is_error": False}]}}),
+        "garbage",
+        json.dumps({"type": "result", "session_id": "s2", "total_cost_usd": 0.01, "is_error": False}),
+    ]
+    evs = list(engines.parse_stream_json(lines, e))
+    assert [x["type"] for x in evs] == ["text", "tool", "tool_result", "done"]
+    assert evs[1]["name"] == "eg_caption" and e.session_id == "s2"
+
+def test_subscription_command(tmp_path=None):
+    from amg import engines
+    d = tempfile.mkdtemp()
+    eng = engines.SubscriptionEngine(d, python="/usr/bin/python3", model="sonnet")
+    engines.find_claude = lambda: "/usr/local/bin/claude"
+    eng.session_id = "abc"
+    cmd = eng.command("сделай", ["/x/a.png"])
+    assert cmd[0] == "/usr/local/bin/claude" and "--resume" in cmd and "abc" in cmd and "sonnet" in cmd
+    assert "/x/a.png" in cmd[2]
+    cfg = json.load(open(eng.mcp_config))
+    assert cfg["mcpServers"]["resolve-motion"]["args"] == ["-m", "amg.server"]
+
+def test_api_engine_tools_and_loop():
+    from amg import engines, resolve_bridge as rb
+    rb._resolve = FakeResolve()
+    tools, funcs = engines.ApiEngine._load_tools()
+    names = [t["name"] for t in tools]
+    assert names == sorted(names) and "eg_caption" in names
+    # fake client: first a tool call, then a final answer
+    class B:
+        def __init__(self, **k): self.__dict__.update(k)
+    class Resp:
+        def __init__(self, content, stop):
+            self.content, self.stop_reason = content, stop
+            self.usage = B(input_tokens=100, output_tokens=20, cache_read_input_tokens=50, cache_creation_input_tokens=0)
+    seq = [Resp([B(type="text", text="ставлю"), B(type="tool_use", id="t1", name="brand_show", input={})], "tool_use"),
+           Resp([B(type="text", text="готово")], "end_turn")]
+    calls = []
+    class Msgs:
+        def create(self, **kw): calls.append(kw); return seq[len(calls) - 1]
+    eng = engines.ApiEngine.__new__(engines.ApiEngine)
+    eng.client = B(beta=B(messages=Msgs())); eng.model = "claude-opus-5-5"; eng.effort = "medium"
+    eng.messages = []; eng._cancel = False; eng.tools, eng.funcs = tools, funcs
+    evs = list(eng.run("привет", []))
+    assert [e["type"] for e in evs] == ["text", "tool", "tool_result", "text", "done"]
+    assert evs[2]["error"] is False and evs[-1]["cost_usd"] > 0
+    assert calls[0]["fallbacks"] == "default" and calls[0]["cache_control"] == {"type": "ephemeral"}
+    assert eng.messages[2]["content"][0]["type"] == "tool_result" and eng.messages[2]["role"] == "user"
+
+def test_panel_server_endpoints():
+    import threading, urllib.request, subprocess
+    from http.server import ThreadingHTTPServer
+    from amg import panel_server as ps, resolve_bridge as rb
+    rb._resolve = FakeResolve()
+    class FakeEngine:
+        def run(self, msg, refs):
+            yield {"type": "text", "text": "эхо: " + msg + " " + str(len(refs))}
+            yield {"type": "done"}
+        def reset(self): pass
+        def cancel(self): pass
+    ps.SESSION.get_engine = lambda s: FakeEngine()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), ps.Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+    def req(path, data=None, raw=False):
+        body = data if raw else (json.dumps(data).encode() if data is not None else None)
+        r = urllib.request.urlopen(urllib.request.Request(base + path, data=body, method="POST" if body is not None else "GET"))
+        return r.read().decode()
+    assert "Resolve Motion" in req("/")
+    st = json.loads(req("/api/status")); assert st["resolve"]["fps"] == 25.0
+    # image upload
+    png = rb._transparent_png(8, 8)
+    up = json.loads(req("/api/upload?name=ref.png", png, raw=True)); assert os.path.exists(up["preview"])
+    assert os.sep + "references" + os.sep in up["preview"]
+    # video upload -> frame sheet
+    vid = os.path.join(tempfile.mkdtemp(), "clip.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x568:rate=10", "-t", "3", vid], check=True)
+    upv = json.loads(req("/api/upload?name=clip.mp4", open(vid, "rb").read(), raw=True))
+    assert upv["kind"] == "video" and upv["preview"].endswith("_frames.jpg") and os.path.exists(upv["preview"])
+    lib = json.loads(req("/api/refs"))["refs"]; assert {r["id"] for r in lib} >= {up["id"], upv["id"]}
+    assert urllib.request.urlopen(base + "/api/file?path=" + urllib.parse.quote(up["preview"])).status == 200
+    try:
+        urllib.request.urlopen(base + "/api/file?path=/etc/hosts"); assert False
+    except urllib.error.HTTPError:
+        pass
+    # settings hide key
+    s = json.loads(req("/api/settings", {"engine": "api", "api_key": "sk-ant-secret1234"}))
+    assert s["settings"]["api_key"].endswith("1234") and "secret" not in s["settings"]["api_key"]
+    # brand save
+    b = json.loads(req("/api/brand", {"name": "panel test", "settings": {"colors": {"accent": "#123456"}}}))
+    assert b["kit"]["colors"]["accent"] == "#123456"
+    # chat + SSE; refs outside REFS_DIR are dropped
+    job = json.loads(req("/api/chat", {"message": "тест", "refs": [up["id"], "/etc/passwd"]}))["job"]
+    stream = urllib.request.urlopen(base + "/api/stream?job=" + job).read().decode()
+    assert "эхо: тест 1" in stream and '"end"' in stream
+    srv.shutdown()
+
+
+def test_remotion_tools_place_clips(monkeypatch=None):
+    """eg_* tools render via Remotion (mocked here) and place the .mov on a new track."""
+    from amg import resolve_bridge as rb, server as srv, remotion_render as rr
+    rb._resolve = FakeResolve()
+    seen = []
+    def fake_render(template, props, kit, w, h, fps, dur, out, timeout=900):
+        seen.append((template, props, dur)); os.makedirs(os.path.dirname(out), exist_ok=True)
+        open(out, "wb").write(b"mov"); return out
+    orig = rr.render_clip
+    rr.render_clip = fake_render
+    try:
+        r1 = srv.eg_headline("Nobody cares what you", "sell", 2, 5, keyword_sec=2.6, renderer="remotion")
+        r2 = srv.eg_list([{"text": "A", "start": 3}, {"text": "B", "start": 3.5}], 6, renderer="remotion")
+        img = os.path.join(tempfile.mkdtemp(), "pic.png"); open(img, "wb").write(rb._transparent_png(4, 4))
+        r3 = srv.eg_image_card(img, 1, 3, frame="polaroid")
+        r4 = srv.eg_caption("hi there", 1, 2, highlight=["hi"], highlight_style="marker", renderer="remotion")
+    finally:
+        rr.render_clip = orig
+    for r in (r1, r2, r3, r4):
+        assert "error" not in r and r["renderer"] == "remotion", r
+    assert seen[0][0] == "Headline" and abs(seen[0][1]["keywordSec"] - 0.6) < 1e-6 and abs(seen[0][2] - 3) < 1e-6
+    assert seen[1][1]["items"][0]["start"] == 0.05 and seen[1][1]["items"][1]["start"] == 0.55
+    assert seen[2][1]["src"].startswith("cache/")
+    assert r1["start_sec"] == 2.0 and abs(r1["end_sec"] - 5.0) < 0.05
+
+
+def test_remotion_real_still():
+    """Real Remotion render of one frame (skipped when node/remotion/browser are missing)."""
+    import shutil
+    from amg import remotion_render as rr, brand
+    if not os.path.exists(os.path.join(rr.REMOTION_DIR, "node_modules", ".bin", "remotion")):
+        return
+    br = "/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell"
+    if os.path.exists(br):
+        os.environ["AMG_BROWSER_EXECUTABLE"] = br
+    kit = brand.load(os.environ["AMG_WORK_DIR"], "editorial_red")
+    out = os.path.join(tempfile.mkdtemp(), "c.png")
+    rr.render_still("Caption", {"text": "Проверка шрифта", "highlight": ["шрифта"]}, kit, 540, 960, 30, 2.0, 1.0, out)
+    from PIL import Image
+    a = np.array(Image.open(out).convert("RGBA"))
+    assert a.shape == (960, 540, 4)
+    assert a[..., 3].max() == 255 and a[0, 0, 3] == 0   # opaque pill, transparent corners
+
+
+def test_hyperframes_engine():
+    """auto -> HyperFrames for its templates, Remotion for the rest; real HF render if CLI exists."""
+    from amg import resolve_bridge as rb, server as srv, remotion_render as rr, hyperframes_render as hfr
+    rb._resolve = FakeResolve()
+    seen = []
+    def fake(engine):
+        def f(template, props, kit, w, h, fps, dur, out, timeout=900):
+            seen.append((engine, template)); os.makedirs(os.path.dirname(out), exist_ok=True)
+            open(out, "wb").write(b"mov"); return out
+        return f
+    o1, o2 = rr.render_clip, hfr.render_clip
+    rr.render_clip, hfr.render_clip = fake("remotion"), fake("hyperframes")
+    try:
+        a = srv.eg_caption("hi there", 1, 2)
+        b = srv.eg_stack("top", "bottom", 1, 3)
+        c = srv.eg_counter(100, 1, 3)
+        d = srv.eg_kinetic([{"text": "go", "start": 5.2}], 5, 6)
+    finally:
+        rr.render_clip, hfr.render_clip = o1, o2
+    assert [x["renderer"] for x in (a, b, c, d)] == ["hyperframes", "hyperframes", "remotion", "hyperframes"], (a, b, c, d)
+    kit = __import__("amg.brand", fromlist=["x"]).DEFAULT
+    dest = hfr.build_project("Caption", {"text": "Hello world", "highlight": ["world"]}, kit, 540, 960, 1.0,
+                             tempfile.mkdtemp())
+    html = open(os.path.join(dest, "index.html"), encoding="utf-8").read()
+    assert 'data-composition-id="main"' in html and "window.P" in html
+    try:
+        hfr._bin()
+    except hfr.RenderError:
+        return
+    if not os.environ.get("AMG_BROWSER_EXECUTABLE") and not os.path.exists(os.path.expanduser("~/.cache/hyperframes")):
+        return
+    out = os.path.join(tempfile.mkdtemp(), "c.mov")
+    hfr.render_clip("Stack", {"top": "A b", "bottom": "C d"}, kit, 540, 960, 30, 1.0, out)
+    assert os.path.getsize(out) > 1000

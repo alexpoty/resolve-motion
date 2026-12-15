@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Resolve Motion</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg:#1b1b1e; --panel:#242428; --raised:#2c2c31; --line:#34343a; --text:#e8e8ea; --dim:#9a9aa2;
+    --acc:#f5c518; --acc-ink:#111; --err:#ff6b5e; --ok:#3ddc84;
+    --r-in:6px; --r-card:10px; --r-pill:14px;
+  }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.45 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif;
+         display:flex; flex-direction:column; overflow:hidden; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  .hint { color:var(--dim); font-size:11px; }
+  h3 { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:16px 0 8px; font-weight:600; }
+  h3:first-child { margin-top:4px; }
+
+  /* header */
+  header { padding:10px 12px 8px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:8px; }
+  .top { display:flex; align-items:center; gap:8px; }
+  .logo { font-weight:700; letter-spacing:-.01em; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--dim); flex:none; }
+  .dot.ok { background:var(--ok); } .dot.bad { background:var(--err); }
+  #where { color:var(--dim); font-size:12px; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .icon { background:var(--panel); border:1px solid var(--line); border-radius:8px; width:28px; height:28px; display:grid; place-items:center; flex:none; }
+  .icon:hover { border-color:#4a4a52; }
+  .brandchip { display:flex; align-items:center; gap:8px; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-pill);
+               padding:4px 10px 4px 6px; min-width:0; }
+  .brandchip:hover { border-color:#4a4a52; }
+  .dots { display:flex; } .dots i { width:14px; height:14px; border-radius:50%; border:2px solid var(--panel); margin-left:-4px; }
+  .dots i:first-child { margin-left:0; }
+  .brandchip b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .seg { display:flex; background:var(--panel); border:1px solid var(--line); border-radius:9px; padding:2px; }
+  .seg button { flex:1; background:none; border:0; padding:5px 8px; border-radius:7px; color:var(--dim); }
+  .seg button.on { background:var(--raised); color:var(--text); box-shadow:0 1px 2px rgba(0,0,0,.3); }
+
+  main { flex:1; min-height:0; display:flex; }
+  .tab { display:none; flex:1; min-height:0; flex-direction:column; }
+  .tab.on { display:flex; }
+  .scroll { flex:1; overflow:auto; padding:12px; }
+
+  /* chat */
+  #log { display:flex; flex-direction:column; gap:8px; }
+  .msg { padding:8px 11px; border-radius:12px; max-width:92%; white-space:pre-wrap; word-wrap:break-word; }
+  .me { background:#3a3420; align-self:flex-end; border-bottom-right-radius:4px; }
+  .ai { background:var(--panel); align-self:flex-start; border-bottom-left-radius:4px; }
+  .sys { align-self:center; font-size:11px; color:var(--dim); }
+  .error { color:var(--err); }
+  .prog { align-self:flex-start; display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim);
+          border:1px solid var(--line); border-radius:var(--r-pill); padding:4px 10px; }
+  .spin { width:10px; height:10px; border-radius:50%; border:2px solid var(--line); border-top-color:var(--acc); animation:sp .8s linear infinite; }
+  @keyframes sp { to { transform:rotate(360deg); } }
+  .tiles { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .tile { text-align:left; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-card); padding:10px; display:flex; flex-direction:column; gap:3px; }
+  .tile:hover { border-color:var(--acc); }
+  .tile .ic { font-size:18px; } .tile b { font-size:13px; } .tile span { color:var(--dim); font-size:11px; line-height:1.35; }
+  .welcome { color:var(--dim); font-size:12px; margin:2px 0 10px; }
+
+  .dock { border-top:1px solid var(--line); padding:8px 12px 10px; display:flex; flex-direction:column; gap:8px; background:var(--bg); }
+  .refbar { display:flex; align-items:center; gap:6px; overflow-x:auto; padding-bottom:2px; }
+  .ref { position:relative; width:48px; height:48px; border-radius:8px; overflow:hidden; border:2px solid transparent; background:var(--panel); flex:none; }
+  .ref img { width:100%; height:100%; object-fit:cover; display:block; opacity:.8; }
+  .ref.sel { border-color:var(--acc); } .ref.sel img { opacity:1; }
+  .ref .kind { position:absolute; left:2px; bottom:2px; font-size:9px; background:rgba(0,0,0,.65); border-radius:4px; padding:0 3px; }
+  .ref .x { position:absolute; right:1px; top:1px; font-size:10px; background:rgba(0,0,0,.65); border-radius:50%; width:15px; height:15px; display:none; place-items:center; }
+  .ref:hover .x { display:grid; }
+  .ref.link { display:grid; place-items:center; font-size:18px; }
+  .addref { height:48px; padding:0 10px; border-radius:8px; border:1px dashed var(--line); background:none; color:var(--dim); font-size:12px; flex:none; }
+  .addref:hover { border-color:var(--acc); color:var(--acc); }
+  #linkrow { display:none; gap:6px; } #linkrow.on { display:flex; }
+  .composer { display:flex; align-items:flex-end; gap:8px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:6px 6px 6px 10px; }
+  .composer:focus-within { border-color:#55555e; }
+  textarea { flex:1; resize:none; min-height:20px; max-height:140px; background:none; color:var(--text); border:0; outline:0; font:inherit; padding:4px 0; }
+  #send { width:32px; height:32px; border-radius:50%; border:0; background:var(--acc); color:var(--acc-ink); font-weight:700; font-size:15px; flex:none; }
+  #send.stop { background:var(--raised); color:var(--text); border:1px solid var(--line); }
+  #dropzone { position:fixed; inset:0; background:rgba(20,20,22,.88); border:2px dashed var(--acc); border-radius:14px; margin:8px;
+              display:none; place-items:center; color:var(--acc); font-size:15px; z-index:9; text-align:center; }
+  #dropzone.on { display:grid; }
+
+  /* forms */
+  label.f { display:block; color:var(--dim); font-size:11px; margin:10px 0 4px; }
+  input, select { width:100%; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:var(--r-in); padding:6px 8px; font:inherit; }
+  .btn { background:var(--panel); border:1px solid var(--line); border-radius:var(--r-pill); padding:5px 12px; font-size:12px; white-space:nowrap; }
+  .btn:hover { border-color:#4a4a52; }
+  .btn.primary { background:var(--acc); color:var(--acc-ink); border-color:var(--acc); font-weight:600; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:var(--r-card); padding:10px 12px; }
+  .path { font-family:ui-monospace, Menlo, monospace; font-size:11px; word-break:break-all; }
+  .tree { font-family:ui-monospace, Menlo, monospace; font-size:11px; color:var(--dim); margin-top:6px; line-height:1.6; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { background:var(--panel); border:1px solid var(--line); border-radius:var(--r-pill); padding:4px 11px; font-size:12px; }
+  .chip.on { background:var(--acc); color:var(--acc-ink); border-color:var(--acc); font-weight:600; }
+  .radio { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .radio label { display:flex; gap:8px; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-card); padding:8px; cursor:pointer; }
+  .radio label:has(input:checked) { border-color:var(--acc); }
+  .radio input { width:auto; margin-top:3px; }
+
+  /* clients */
+  .brands { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:8px; }
+  .bcard { text-align:left; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-card); padding:10px; display:flex; flex-direction:column; gap:6px; }
+  .bcard.sel { border-color:#6a6a72; } .bcard .act { font-size:10px; color:var(--acc); }
+  .bcard .sample { height:44px; border-radius:7px; display:grid; place-items:center; font-size:15px; font-weight:700; overflow:hidden; }
+  .bcard .sample em { font-style:normal; padding:0 .25em; border-radius:4px; }
+  .colors { display:grid; grid-template-columns:repeat(6, 1fr); gap:6px; text-align:center; }
+  .colors input[type=color] { -webkit-appearance:none; appearance:none; width:34px; height:34px; border-radius:50%; padding:0; border:2px solid var(--line); background:none; margin:0 auto; display:block; cursor:pointer; }
+  .colors input[type=color]::-webkit-color-swatch-wrapper { padding:0; } .colors input[type=color]::-webkit-color-swatch { border:0; border-radius:50%; }
+  .colors span { font-size:10px; color:var(--dim); display:block; margin-top:3px; }
+  .fontrow { display:grid; grid-template-columns:1fr 110px; gap:6px; }
+  .fontsample { font-size:20px; margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  details { margin-top:14px; border-top:1px solid var(--line); padding-top:8px; }
+  summary { cursor:pointer; color:var(--dim); font-size:12px; }
+  .grid3 { display:grid; grid-template-columns:repeat(3, 1fr); gap:0 8px; }
+  .savebar { position:sticky; bottom:0; background:var(--bg); padding:10px 0 2px; display:flex; gap:8px; align-items:center; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <span class="dot" id="dot"></span><span class="logo">Resolve Motion</span>
+    <span id="where">подключаюсь…</span>
+    <button class="icon" id="newchat" title="Новый разговор">↺</button>
+  </div>
+  <div class="top">
+    <button class="brandchip" id="brandchip" title="Сменить клиента"><span class="dots" id="chipdots"></span><b id="chipname">—</b></button>
+    <div class="seg" id="tabs" style="flex:1">
+      <button data-tab="chat" class="on">Чат</button><button data-tab="clients">Клиенты</button><button data-tab="settings">Настройки</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- ======================= CHAT ======================= -->
+  <section class="tab on" id="tab-chat">
+    <div class="scroll" id="chatscroll">
+      <div id="intro">
+        <div class="welcome">Что делаем с роликом на таймлайне? Нажми плитку или напиши своими словами. Референсы можно просто перетащить в окно.</div>
+        <div class="tiles">
+          <button class="tile" data-q="Оформи ролик на таймлайне целиком как экспертное видео в активном стиле: хук, ключевые фразы, списки, цифры, плашка имени."><span class="ic">✦</span><b>Оформить ролик</b><span>Хук, фразы, списки и цифры по речи</span></button>
+          <button class="tile" data-q="Сделай только ключевые фразы в плашках по речи, без остального."><span class="ic">▭</span><b>Только плашки</b><span>Ключевые фразы с выделением слов</span></button>
+          <button class="tile" data-q="Найди картинки и иконки по ключевым словам из речи и расставь их с анимацией."><span class="ic">▣</span><b>Картинки по словам</b><span>Фото и иконки под то, что говорится</span></button>
+          <button class="tile" data-q="Разбери выбранные референсы и сделай из них бренд-кит для этого клиента: цвета, шрифты, анимация."><span class="ic">◐</span><b>Стиль из референсов</b><span>Цвета, шрифты и анимация клиента</span></button>
+        </div>
+      </div>
+      <div id="log"></div>
+    </div>
+    <div class="dock">
+      <div class="refbar" id="refbar">
+        <button class="addref" id="addfile" title="Картинка, скриншот или видео">＋ Файл</button>
+        <button class="addref" id="addlink" title="Instagram, YouTube, TikTok или сайт">🔗 Ссылка</button>
+        <div id="refs" style="display:flex;gap:6px"></div>
+      </div>
+      <div id="linkrow"><input id="linkinput" placeholder="Вставь ссылку на рилс, видео или сайт"><button class="btn primary" id="linkadd">Добавить</button></div>
+      <div class="composer">
+        <textarea id="input" rows="1" placeholder="Например: хук «Отказали?» крупно, список проблем пилюлями"></textarea>
+        <button id="send" title="Отправить (Enter)">↑</button>
+      </div>
+      <div class="row hint" style="justify-content:space-between"><span id="refhint">Выбранные референсы уйдут вместе с сообщением</span><a href="#" id="openroot" style="color:var(--dim)">Папка проекта ↗</a></div>
+    </div>
+    <input type="file" id="file" multiple accept="image/*,video/*" hidden>
+  </section>
+
+  <!-- ======================= CLIENTS ======================= -->
+  <section class="tab" id="tab-clients">
+    <div class="scroll">
+      <h3>Клиенты</h3>
+      <div class="brands" id="brands"></div>
+
+      <h3 id="edtitle">Быстрые настройки</h3>
+      <label class="f">Название</label><input id="b_name" placeholder="Например: Клиника Smile">
+      <label class="f">Цвета</label>
+      <div class="colors">
+        <div><input type="color" data-k="colors.accent"><span>Акцент</span></div>
+        <div><input type="color" data-k="colors.surface"><span>Плашки</span></div>
+        <div><input type="color" data-k="colors.text"><span>Текст</span></div>
+        <div><input type="color" data-k="colors.text_dark"><span>Тёмный</span></div>
+        <div><input type="color" data-k="colors.background"><span>Фон</span></div>
+        <div><input type="color" data-k="colors.grid"><span>Сетка</span></div>
+      </div>
+      <label class="f">Основной шрифт</label>
+      <div class="fontrow"><input data-k="fonts.sans.family" list="fontlist" id="f_sans"><input data-k="fonts.sans.style" placeholder="Bold"></div>
+      <div class="fontsample" id="s_sans">Ключевая фраза 123</div>
+      <label class="f">Шрифт крупных слов</label>
+      <div class="fontrow"><input data-k="fonts.display.family" list="fontlist" id="f_disp"><input data-k="fonts.display.style" placeholder="Black"></div>
+      <div class="fontsample" id="s_disp">Хук</div>
+      <datalist id="fontlist"></datalist>
+      <label class="f">Анимация</label>
+      <div class="chips" id="motionchips">
+        <button class="chip" data-v="premium">Плавно</button><button class="chip" data-v="smooth">Чётко</button>
+        <button class="chip" data-v="spring">Энергично</button><button class="chip" data-v="fade">Мягко</button>
+      </div>
+      <label class="f">Регистр</label>
+      <div class="chips" id="casechips">
+        <button class="chip" data-v="as_is">Как есть</button><button class="chip" data-v="upper">ВЕРХНИЙ</button><button class="chip" data-v="lower">нижний</button>
+      </div>
+      <label class="f">Размер текста: <b id="sizeval"></b> px</label>
+      <input type="range" min="36" max="120" step="2" data-k="text.size_px" data-type="num" id="sizerange" style="padding:0">
+
+      <details>
+        <summary>Подробно</summary>
+        <label class="f">Палитра для списков (через запятую)</label><input data-k="colors.palette" data-type="list">
+        <div class="grid3">
+          <div><label class="f">Капсула 0..1</label><input type="number" step="0.1" min="0" max="1" data-k="shape.pill_radius" data-type="num"></div>
+          <div><label class="f">Скругление, px</label><input type="number" data-k="shape.card_radius_px" data-type="num"></div>
+          <div><label class="f">Тень 0..1</label><input type="number" step="0.05" min="0" max="1" data-k="shape.shadow" data-type="num"></div>
+          <div><label class="f">Крупное слово, px</label><input type="number" data-k="text.big_size_px" data-type="num"></div>
+          <div><label class="f">Уход</label><select data-k="motion.out"><option value="fade">растворение</option><option value="slide_down">вниз</option><option value="shrink">сжатие</option></select></div>
+          <div><label class="f">Кадров на появление</label><input type="number" data-k="motion.in_frames" data-type="num"></div>
+        </div>
+      </details>
+      <div class="savebar"><button class="btn primary" id="brandSave">Сохранить и сделать активным</button><button class="btn" id="brandNew">＋ Новый клиент</button><span id="brandMsg" class="hint"></span></div>
+    </div>
+  </section>
+
+  <!-- ======================= SETTINGS ======================= -->
+  <section class="tab" id="tab-settings">
+    <div class="scroll">
+      <h3>Куда сохранять</h3>
+      <div class="card">
+        <div class="path" id="savepath">~/Movies/ResolveMotion</div>
+        <div class="row" style="margin-top:8px"><button class="btn primary" id="pickDir">Выбрать папку…</button><button class="btn" id="openSave">Открыть</button></div>
+        <div class="tree" id="tree">&lt;папка&gt;/&lt;проект Resolve&gt;/<br>&nbsp;&nbsp;renders/ · готовая графика (.mov)<br>&nbsp;&nbsp;assets/images · assets/icons<br>&nbsp;&nbsp;references/ · файлы и ссылки-референсы<br>&nbsp;&nbsp;previews/ · кадры для проверки</div>
+      </div>
+      <input id="save_dir" type="hidden">
+
+      <h3>Движок анимации</h3>
+      <div class="chips" id="enginechips"><button class="chip" data-v="hyperframes">HyperFrames · плавнее</button><button class="chip" data-v="remotion">Remotion</button></div>
+      <input id="motion_engine" type="hidden">
+
+      <h3>Как работает ИИ</h3>
+      <div class="radio">
+        <label><input type="radio" name="engine" value="subscription"><span><b>Моя подписка Claude</b><br><span class="hint">Без отдельной оплаты, расходуются лимиты подписки.</span><br><span class="hint" id="ccState"></span></span></label>
+        <label><input type="radio" name="engine" value="api"><span><b>API-ключ</b><br><span class="hint">Оплата за токены, повторяющаяся часть кэшируется.</span></span></label>
+      </div>
+      <div id="subOpts"><label class="f">Модель</label><select id="model_subscription"><option value="">по умолчанию</option><option value="sonnet">Sonnet (бережёт лимиты)</option><option value="opus">Opus (лучше качество)</option></select></div>
+      <div id="apiOpts">
+        <label class="f">Модель API</label><select id="model_api"></select>
+        <label class="f">Глубина размышлений</label><select id="effort"><option value="low">низкая (дешевле)</option><option value="medium">средняя</option><option value="high">высокая</option></select>
+        <label class="f">API-ключ (или войди через `ant auth login` в Терминале)</label><input id="api_key" placeholder="sk-ant-…">
+      </div>
+
+      <h3>Свои картинки и иконки</h3>
+      <input id="image_dirs" placeholder="~/Pictures/Icons:~/Desktop/Стоки">
+      <div class="hint" style="margin-top:4px">Папки через двоеточие. Сначала ищу там, потом на бесплатных стоках.</div>
+
+      <div class="savebar"><button class="btn primary" id="saveSettings">Сохранить</button><span id="setMsg" class="hint"></span></div>
+    </div>
+  </section>
+</main>
+<div id="dropzone">Отпусти, чтобы добавить референс<br><span class="hint">картинки, скриншоты, видео</span></div>
+
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const api = (p, o) => fetch(p, o).then(r => r.json());
+const post = (p, b) => api(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) });
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let library = [], selected = new Set(), es = null, busy = false, kit = null, editing = null;
+
+// ---------------- tabs
+function showTab(t) {
+  $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+  $$(".tab").forEach(x => x.classList.toggle("on", x.id === "tab-" + t));
+  if (t === "clients") loadClients();
+  if (t === "settings") loadSettings();
+}
+$$("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+$("#brandchip").onclick = () => showTab("clients");
+
+// ---------------- status
+async function refresh() {
+  try {
+    const s = await api("/api/status");
+    const r = s.resolve || {};
+    $("#dot").className = "dot " + (r.error ? "bad" : "ok");
+    $("#where").textContent = r.error ? "Resolve не подключён" : `${r.project || "—"} · ${r.timeline || "нет таймлайна"}`;
+    $("#where").title = r.error || "";
+    $("#chipname").textContent = s.active_brand || "без стиля";
+    const c = s.kit?.colors || {};
+    $("#chipdots").innerHTML = [c.accent, c.surface, c.text].filter(Boolean).map(x => `<i style="background:${esc(x)}"></i>`).join("");
+    window._status = s;
+    return s;
+  } catch (e) { $("#dot").className = "dot bad"; $("#where").textContent = "сервер панели не отвечает"; }
+}
+
+// ---------------- chat log
+function add(cls, text) {
+  $("#intro").style.display = "none";
+  const d = document.createElement("div"); d.className = cls; d.textContent = text;
+  $("#log").appendChild(d); $("#chatscroll").scrollTop = 1e9; return d;
+}
+const TOOL_NAMES = {
+  transcribe_words: "Слушаю речь", timeline_info: "Смотрю таймлайн", resolve_status: "Проверяю Resolve",
+  find_images: "Ищу картинки", place_image: "Ставлю картинку", preview_graphic: "Делаю превью", preview_frame: "Проверяю кадр",
+  brand_save: "Сохраняю стиль", brand_use: "Включаю стиль", brand_show: "Смотрю стиль", list_fonts: "Подбираю шрифт",
+  analyze_audio: "Разбираю звук", project_folder: "Папка проекта",
+};
+const toolLabel = n => { n = (n || "").replace(/^mcp__resolve-motion__/, ""); return TOOL_NAMES[n] || (n.startsWith("eg_") ? "Рендерю графику" : "Работаю"); };
+
+function setBusy(b) {
+  busy = b; const s = $("#send");
+  s.classList.toggle("stop", b); s.textContent = b ? "■" : "↑"; s.title = b ? "Остановить" : "Отправить (Enter)";
+}
+async function send(text) {
+  if (busy) return post("/api/cancel");
+  text = (text ?? $("#input").value).trim();
+  const ids = [...selected];
+  if (!text && !ids.length) return;
+  const names = library.filter(r => selected.has(r.id)).map(r => r.name);
+  add("msg me", text + (names.length ? `\n📎 ${names.join(", ")}` : ""));
+  $("#input").value = ""; grow();
+  const r = await post("/api/chat", { message: text, refs: ids });
+  selected.clear(); drawRefs();
+  if (r.error) return add("sys error", r.error);
+  listen(r.job);
+}
+function listen(job) {
+  setBusy(true);
+  const prog = add("prog", ""); prog.innerHTML = `<span class="spin"></span><span>Думаю…</span>`;
+  let steps = 0, renders = 0;
+  es = new EventSource("/api/stream?job=" + job);
+  es.onmessage = m => {
+    const ev = JSON.parse(m.data);
+    if (ev.type === "text") { add("msg ai", ev.text); $("#log").appendChild(prog); }
+    else if (ev.type === "tool") {
+      steps++; if ((ev.name || "").includes("eg_")) renders++;
+      prog.lastChild.textContent = toolLabel(ev.name) + "…" + (renders ? ` · графики: ${renders}` : "");
+    }
+    else if (ev.type === "tool_result" && ev.error) prog.lastChild.textContent = "Инструмент вернул ошибку, разбираюсь…";
+    else if (ev.type === "error") add("sys error", ev.text);
+    else if (ev.type === "done") {
+      if (ev.text) add("sys error", ev.text);
+      const c = ev.cost_usd != null && window._status?.settings?.engine === "api" ? ` · ≈ $${Number(ev.cost_usd).toFixed(3)}` : "";
+      add("sys", "Готово" + (renders ? ` · графики на таймлайне: ${renders}` : "") + c);
+    } else if (ev.type === "end") { prog.remove(); es.close(); setBusy(false); refresh(); }
+  };
+  es.onerror = () => { prog.lastChild.textContent = "Связь с сервером панели прервалась"; es.close(); setBusy(false); };
+}
+function grow() { const t = $("#input"); t.style.height = "auto"; t.style.height = Math.min(140, t.scrollHeight) + "px"; }
+$("#input").addEventListener("input", grow);
+$("#input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+$("#send").onclick = () => send();
+$$(".tile").forEach(b => b.onclick = () => send(b.dataset.q));
+$("#newchat").onclick = async () => { await post("/api/new_chat"); $("#log").innerHTML = ""; $("#intro").style.display = ""; };
+$("#openroot").onclick = e => { e.preventDefault(); post("/api/open_folder", { which: "root" }); };
+
+// ---------------- references
+async function loadRefs() { const r = await api("/api/refs"); library = r.refs || []; drawRefs(); }
+function drawRefs() {
+  const box = $("#refs"); box.innerHTML = "";
+  library.forEach(r => {
+    const d = document.createElement("div");
+    d.className = "ref" + (selected.has(r.id) ? " sel" : "") + (r.preview ? "" : " link");
+    d.title = (r.url || r.name) + (r.note ? "\n" + r.note : "") + "\nНажми, чтобы приложить к сообщению";
+    d.innerHTML = (r.preview ? `<img src="/api/file?path=${encodeURIComponent(r.preview)}" alt="">` : "🔗") +
+      `<span class="kind">${{ video: "видео", site: "сайт", link: "ссылка", image: "фото" }[r.kind] || ""}</span><span class="x" title="Убрать">✕</span>`;
+    d.onclick = e => {
+      if (e.target.classList.contains("x")) { post("/api/ref_delete", { id: r.id }).then(loadRefs); selected.delete(r.id); return; }
+      selected.has(r.id) ? selected.delete(r.id) : selected.add(r.id); drawRefs();
+    };
+    box.appendChild(d);
+  });
+  $("#refhint").textContent = selected.size ? `Приложено референсов: ${selected.size}` : (library.length ? "Нажми на референс, чтобы приложить" : "Референсы проекта появятся здесь");
+}
+async function upload(file) {
+  const r = await api("/api/upload?name=" + encodeURIComponent(file.name), { method: "POST", body: file });
+  if (r.error) return add("sys error", r.error);
+  library.unshift(r); selected.add(r.id); drawRefs();
+}
+$("#addfile").onclick = () => $("#file").click();
+$("#file").onchange = e => { [...e.target.files].forEach(upload); e.target.value = ""; };
+$("#addlink").onclick = () => { $("#linkrow").classList.toggle("on"); $("#linkinput").focus(); };
+async function addLink() {
+  const url = $("#linkinput").value.trim(); if (!url) return;
+  $("#linkadd").textContent = "Загружаю…"; $("#linkadd").disabled = true;
+  const r = await post("/api/ref_link", { url });
+  $("#linkadd").textContent = "Добавить"; $("#linkadd").disabled = false;
+  if (r.error) return add("sys error", r.error);
+  if (r.note) add("sys", r.note);
+  $("#linkinput").value = ""; $("#linkrow").classList.remove("on");
+  library.unshift(r); selected.add(r.id); drawRefs();
+}
+$("#linkadd").onclick = addLink;
+$("#linkinput").addEventListener("keydown", e => { if (e.key === "Enter") addLink(); });
+let dragDepth = 0;
+window.addEventListener("dragenter", e => { if (e.dataTransfer?.types?.includes("Files")) { dragDepth++; $("#dropzone").classList.add("on"); } });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("#dropzone").classList.remove("on"); } });
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("drop", e => {
+  e.preventDefault(); dragDepth = 0; $("#dropzone").classList.remove("on");
+  const files = [...(e.dataTransfer?.files || [])];
+  if (files.length) { showTab("chat"); files.forEach(upload); return; }
+  const url = e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text/plain");
+  if (url && /^https?:\/\//.test(url)) { showTab("chat"); $("#linkinput").value = url; addLink(); }
+});
+
+// ---------------- clients (brand kits)
+const getK = (o, k) => k.split(".").reduce((a, p) => a?.[p], o);
+const setK = (o, k, v) => { const ps = k.split("."); let a = o; ps.slice(0, -1).forEach(p => a = a[p] ??= {}); a[ps.at(-1)] = v; };
+function chipGroup(sel, onPick) { $$(sel + " .chip").forEach(c => c.onclick = () => { $$(sel + " .chip").forEach(x => x.classList.toggle("on", x === c)); onPick && onPick(c.dataset.v); }); }
+const pickChip = (sel, v) => $$(sel + " .chip").forEach(x => x.classList.toggle("on", x.dataset.v === v));
+chipGroup("#motionchips"); chipGroup("#casechips");
+
+async function loadClients(select) {
+  const s = await refresh(); if (!s) return;
+  const kits = await Promise.all(s.brands.map(n => api("/api/brand?name=" + encodeURIComponent(n)).then(r => r.kit).catch(() => null)));
+  const box = $("#brands"); box.innerHTML = "";
+  kits.filter(Boolean).forEach(k => {
+    const c = k.colors || {};
+    const b = document.createElement("button");
+    b.className = "bcard" + ((select || editing || s.active_brand) === k.name ? " sel" : "");
+    b.innerHTML = `<div class="sample" style="background:${esc(c.background)};color:${esc(c.text_dark)};font-family:'${esc(k.fonts?.sans?.family)}'">Aa <em style="background:${esc(c.accent)};color:${esc(c.text_dark)}">key</em></div>
+      <b>${esc(k.name)}</b><span class="dots">${[c.accent, c.surface, c.text, c.background].map(x => `<i style="background:${esc(x)}"></i>`).join("")}</span>
+      ${k.name === s.active_brand ? `<span class="act">● активный</span>` : `<span class="hint">нажми, чтобы выбрать</span>`}`;
+    b.onclick = async () => { await post("/api/brand/use", { name: k.name }); editKit(k); loadClients(k.name); };
+    box.appendChild(b);
+  });
+  const cur = kits.find(k => k && k.name === (select || editing || s.active_brand)) || kits[0];
+  if (cur) editKit(cur);
+  if (!$("#fontlist").children.length) {
+    const f = await api("/api/fonts");
+    $("#fontlist").innerHTML = (f.fonts || []).map(x => `<option value="${esc(x.family)}">${esc(x.styles.join(", "))}</option>`).join("");
+  }
+}
+function editKit(k) {
+  kit = k; editing = k.name; $("#b_name").value = k.name; $("#edtitle").textContent = "Быстрые настройки · " + k.name;
+  $$("[data-k]").forEach(el => { let v = getK(k, el.dataset.k); if (el.dataset.type === "list") v = (v || []).join(", "); el.value = v ?? ""; });
+  pickChip("#motionchips", k.motion?.in === "spring" || k.motion?.in === "smooth" || k.motion?.in === "fade" ? k.motion.in : "premium");
+  pickChip("#casechips", k.text?.case || "as_is");
+  samples();
+}
+function samples() {
+  $("#s_sans").style.fontFamily = `'${$("#f_sans").value}', system-ui`; $("#s_disp").style.fontFamily = `'${$("#f_disp").value}', Georgia, serif`;
+  $("#sizeval").textContent = $("#sizerange").value;
+}
+["#f_sans", "#f_disp", "#sizerange"].forEach(s => $(s).addEventListener("input", samples));
+$("#brandNew").onclick = () => { editing = null; $("#b_name").value = ""; $("#b_name").focus(); $("#edtitle").textContent = "Новый клиент (на основе текущего)"; };
+$("#brandSave").onclick = async () => {
+  const settings = {};
+  $$("[data-k]").forEach(el => {
+    let v = el.value;
+    if (el.dataset.type === "num") v = Number(v);
+    if (el.dataset.type === "list") v = v.split(",").map(x => x.trim()).filter(Boolean);
+    setK(settings, el.dataset.k, v);
+  });
+  setK(settings, "motion.in", $("#motionchips .chip.on")?.dataset.v || "premium");
+  setK(settings, "text.case", $("#casechips .chip.on")?.dataset.v || "as_is");
+  const name = $("#b_name").value.trim();
+  if (!name) return $("#brandMsg").textContent = "Введи название клиента";
+  const r = await post("/api/brand", { name, settings, base: kit?.name });
+  $("#brandMsg").textContent = r.error ? r.error : "Сохранено ✓";
+  if (!r.error) { editing = r.kit.name; loadClients(r.kit.name); }
+};
+
+// ---------------- settings
+const FIELDS = ["model_subscription", "model_api", "effort", "api_key", "image_dirs", "motion_engine", "save_dir"];
+chipGroup("#enginechips", v => $("#motion_engine").value = v);
+async function loadSettings() {
+  const s = await refresh(); if (!s) return;
+  const st = s.settings;
+  $("#model_api").innerHTML = Object.entries(s.models).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
+  $$("input[name=engine]").forEach(r => r.checked = r.value === st.engine);
+  FIELDS.forEach(k => $("#" + k).value = st[k] || "");
+  $("#motion_engine").value = st.motion_engine || "hyperframes"; pickChip("#enginechips", $("#motion_engine").value);
+  $("#savepath").textContent = st.save_dir || "~/Movies/ResolveMotion (по умолчанию)";
+  if (s.paths?.root) $("#tree").innerHTML = `${esc(s.paths.root)}/<br>&nbsp;&nbsp;renders/ · готовая графика (.mov)<br>&nbsp;&nbsp;assets/images · assets/icons<br>&nbsp;&nbsp;references/ · файлы и ссылки-референсы<br>&nbsp;&nbsp;previews/ · кадры для проверки`;
+  $("#ccState").textContent = s.claude_code ? "Claude найден ✓" : "Claude не найден";
+  toggle();
+}
+function toggle() { const e = $("input[name=engine]:checked")?.value; $("#subOpts").style.display = e === "api" ? "none" : ""; $("#apiOpts").style.display = e === "api" ? "" : "none"; }
+$$("input[name=engine]").forEach(r => r.onchange = toggle);
+$("#saveSettings").onclick = async () => {
+  const body = { engine: $("input[name=engine]:checked")?.value || "subscription" };
+  FIELDS.forEach(k => body[k] = $("#" + k).value);
+  await post("/api/settings", body);
+  $("#setMsg").textContent = "Сохранено ✓"; loadSettings();
+};
+$("#pickDir").onclick = async () => {
+  const r = await post("/api/pick_folder", { current: $("#save_dir").value });
+  if (r.path) { $("#save_dir").value = r.path; await post("/api/settings", { save_dir: r.path }); $("#setMsg").textContent = "Папка сохранена ✓"; loadSettings(); loadRefs(); }
+  else if (r.error) $("#setMsg").textContent = r.error;
+};
+$("#openSave").onclick = () => post("/api/open_folder", { which: "root" });
+
+refresh().then(loadRefs); setInterval(refresh, 15000);
+if (["clients", "settings"].includes(location.hash.slice(1))) showTab(location.hash.slice(1));
+</script>
+</body>
+</html>

@@ -1,0 +1,675 @@
+"""MCP server: lets Claude drive DaVinci Resolve to build audio-driven motion graphics.
+
+Run:  python -m amg.server        (stdio, for Claude Desktop / Claude Code)
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+import traceback
+
+try:  # mcp >= 2
+    from mcp.server.mcpserver import MCPServer as _Server, Image
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as _Server, Image  # type: ignore
+
+from . import audio as au
+from . import brand as bk
+from . import explainer as ex
+from . import remotion_render as rr
+from . import hyperframes_render as hfr
+from . import fusion as fx
+from . import images as im
+from . import resolve_bridge as rb
+
+INSTRUCTIONS = """Motion graphics for expert / explainer talking-head videos in DaVinci Resolve
+(Studio, running locally). All times are timeline seconds.
+
+Typical flow:
+1. resolve_status, timeline_info. brand_show (or brand_use / brand_save for the client:
+   fonts from list_fonts, colors, radii, motion style).
+2. transcribe_words (path=None renders the timeline mix) -> read the speech, decide where
+   graphics help: hook word, key phrases, lists, numbers, names, CTA.
+3. Optionally preview_graphic to check a design before rendering (one cheap still).
+4. Place graphics with the eg_* tools. Text/cards/images are rendered with Remotion into
+   transparent ProRes 4444 clips on their own new tracks (a few seconds of render each);
+   eg_speaker_card / eg_punch_in / eg_focus_blur are Fusion effects inside the speaker clip.
+5. preview_frame at a few moments to check the real timeline and fix what looks off.
+5. find_images + place_image for visuals tied to spoken keywords.
+Style rules: one idea per graphic, 1-6 words per caption, highlight 1-2 key words, keep
+graphics inside safe margins, don't cover the speaker's face, leave breathing room between
+graphics. Audio-reactive tools (analyze_audio, add_pulse_shape...) exist but are secondary.
+Downloaded stock images keep a .credits.json with author/license next to them."""
+
+mcp = _Server("resolve-motion", instructions=INSTRUCTIONS)
+_lock = threading.Lock()
+_state: dict = {"analysis": None}
+STATE_FILE = os.path.join(rb.WORK_DIR, "last_analysis.json")
+
+
+def _safe(fn):
+    """Serialize Resolve access and turn exceptions into readable errors."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrap(*a, **k):
+        with _lock:
+            _RENDERER.value = k.get("renderer", "auto")
+            try:
+                return fn(*a, **k)
+            except rb.ResolveError as e:
+                return {"error": str(e)}
+            except Exception as e:
+                return {"error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-1500:]}
+    return wrap
+
+
+def _analysis() -> au.Analysis:
+    a = _state["analysis"]
+    if a is None and os.path.exists(STATE_FILE):
+        with open(STATE_FILE, encoding="utf-8") as fh:
+            a = _state["analysis"] = au.Analysis.from_json(fh.read())
+    if a is None:
+        raise rb.ResolveError("No audio analysis yet. Call analyze_audio first.")
+    return a
+
+
+def _shift(a: au.Analysis, offset: float) -> au.Analysis:
+    """Move a file analysis so its times are timeline seconds."""
+    if not offset:
+        return a
+    pad = int(round(offset * a.fps))
+    sh = lambda xs: [round(x + offset, 3) for x in xs]  # noqa: E731
+    a.beats, a.downbeats, a.onsets, a.bass_hits = map(sh, (a.beats, a.downbeats, a.onsets, a.bass_hits))
+    a.silences = [[s + offset, e + offset] for s, e in a.silences]
+    a.sections = sh(a.sections)
+    a.curves = {k: [0.0] * pad + v for k, v in a.curves.items()}
+    if a.spectrum:
+        a.spectrum = [[0.0] * len(a.spectrum[0])] * pad + a.spectrum
+    a.duration += offset
+    return a
+
+
+def _range(start_sec, end_sec):
+    a = _analysis()
+    t0 = 0.0 if start_sec is None else float(start_sec)
+    t1 = a.duration if end_sec is None else float(end_sec)
+    if t1 <= t0:
+        raise rb.ResolveError("end_sec must be after start_sec")
+    return a, t0, t1
+
+
+# --------------------------------------------------------------------- tools
+@mcp.tool()
+@_safe
+def resolve_status() -> dict:
+    """Check the connection to DaVinci Resolve: version, open project, timeline, fps, resolution."""
+    return rb.status()
+
+
+@mcp.tool()
+@_safe
+def timeline_info() -> dict:
+    """List tracks and clips of the current timeline (times in seconds from timeline start)."""
+    return rb.timeline_info()
+
+
+@mcp.tool()
+@_safe
+def analyze_audio(path: str | None = None, timeline_offset_sec: float = 0.0) -> dict:
+    """Analyze audio: tempo, beats, downbeats, bass hits, onsets, pauses, sections and per-frame
+    curves (rms, sub, bass, lowmid, mid, high, air, onset, beat) plus a 16-band spectrum.
+
+    path=None renders the current timeline's audio mix (exact timeline timing).
+    path=<file> analyzes that file; timeline_offset_sec says where it starts on the timeline.
+    The result is kept and used by every add_* tool."""
+    f = rb.fps()
+    src = path or rb.render_timeline_audio()
+    a = _shift(au.analyze(src, f), 0.0 if path is None else timeline_offset_sec)
+    _state["analysis"] = a
+    os.makedirs(rb.WORK_DIR, exist_ok=True)
+    with open(STATE_FILE, "w", encoding="utf-8") as fh:
+        fh.write(a.to_json())
+    return {"audio_file": src, **a.summary()}
+
+
+@mcp.tool()
+@_safe
+def get_audio_events(kind: str = "beats", start_sec: float | None = None,
+                     end_sec: float | None = None) -> dict:
+    """Return event times from the last analysis. kind: beats, downbeats, bass_hits, onsets,
+    silences, sections. Or a curve name (bass, mid, high, rms...) to get its peaks above 0.8."""
+    a, t0, t1 = _range(start_sec, end_sec)
+    if kind in ("beats", "downbeats", "bass_hits", "onsets", "sections"):
+        ev = [t for t in getattr(a, kind) if t0 <= t < t1]
+    elif kind == "silences":
+        ev = [s for s in a.silences if s[1] > t0 and s[0] < t1]
+    elif kind in a.curves:
+        c = a.curves[kind]
+        ev = [round(i / a.fps, 3) for i in range(1, len(c) - 1)
+              if c[i] > 0.8 and c[i] >= c[i - 1] and c[i] > c[i + 1] and t0 <= i / a.fps < t1]
+    else:
+        raise rb.ResolveError(f"Unknown kind {kind}")
+    return {"kind": kind, "count": len(ev), "times": ev[:500]}
+
+
+@mcp.tool()
+@_safe
+def add_pulse_shape(band: str = "bass", start_sec: float | None = None, end_sec: float | None = None,
+                    shape: str = "circle", color: str = "#ffffff", size: float = 0.25,
+                    intensity: float = 0.6, center_x: float = 0.5, center_y: float = 0.5,
+                    glow: bool = True, track: int | None = None) -> dict:
+    """Add a circle/square that pulses (scale + glow) with an audio curve (band: bass, sub, mid,
+    high, rms, onset, beat). Placed as a Fusion clip on a new track (or `track`)."""
+    a, t0, t1 = _range(start_sec, end_sec)
+    g = fx.pulse_shape(a.curves[band], a.fps, t0, t1, color, shape, size, intensity,
+                       (center_x, center_y), glow)
+    return rb.add_graphic(g, t0, t1, track)
+
+
+@mcp.tool()
+@_safe
+def add_beat_flash(start_sec: float | None = None, end_sec: float | None = None,
+                   color: str = "#ffffff", strength: float = 0.5, decay_frames: int = 6,
+                   events: str = "downbeats", track: int | None = None) -> dict:
+    """Full-frame flash on beats. events: beats, downbeats or bass_hits."""
+    a, t0, t1 = _range(start_sec, end_sec)
+    g = fx.beat_flash(getattr(a, events), a.fps, t0, t1, color, strength, decay_frames)
+    return rb.add_graphic(g, t0, t1, track)
+
+
+@mcp.tool()
+@_safe
+def add_eq_bars(start_sec: float | None = None, end_sec: float | None = None, color: str = "#ffffff",
+                bars: int = 16, height: float = 0.3, y: float = 0.08, width: float = 0.8,
+                track: int | None = None) -> dict:
+    """Spectrum equalizer bars (rounded rectangles) that move with the music."""
+    a, t0, t1 = _range(start_sec, end_sec)
+    g = fx.eq_bars(a.spectrum, a.fps, t0, t1, color, bars, height, y, width)
+    return rb.add_graphic(g, t0, t1, track)
+
+
+@mcp.tool()
+@_safe
+def add_clip_zoom_shake(clip_track: int = 1, at_sec: float = 0.0, band: str = "bass",
+                        zoom: float = 0.06, shake: float = 0.008, events: str = "downbeats") -> dict:
+    """Make an existing video clip react to audio: zoom pumps with `band`, camera shake on
+    `events` (beats, downbeats, bass_hits or none). The clip is the one on video track
+    `clip_track` under `at_sec`."""
+    a = _analysis()
+    it = rb.item_at(clip_track, at_sec)
+    t0, t1 = rb.item_times(it)
+    ev = [] if events == "none" else getattr(a, events)
+    g = fx.clip_zoom_shake(a.curves[band], ev, a.fps, t0, t1, zoom, shake)
+    res = rb.apply_graph(it, g)
+    res.update({"clip": it.GetName(), "start_sec": round(t0, 3), "end_sec": round(t1, 3)})
+    return res
+
+
+@mcp.tool()
+@_safe
+def transcribe_words(path: str | None = None, language: str | None = None, model: str = "small") -> dict:
+    """Speech to words with timestamps (Whisper). path=None uses the last analyzed audio, or renders
+    the timeline mix. Times are timeline seconds when the timeline mix is used.
+    language like 'ru', 'uk', 'en' or None for auto."""
+    from . import transcribe
+    if path:
+        src = path
+    elif _state["analysis"] is not None or os.path.exists(STATE_FILE):
+        src = _analysis().path
+    else:
+        src = rb.render_timeline_audio()
+    w = transcribe.words(src, language, model)
+    res = {"count": len(w), "words": w}
+    if len(w) < 3:
+        res["speech_found"] = False
+        res["note"] = ("No real speech on the timeline (empty/silent audio or noise). Tell the user this "
+                       "plainly and ask what text to use; do NOT invent spoken words or a 'hook' as if it "
+                       "was said.")
+    return res
+
+
+@mcp.tool()
+@_safe
+def add_text_pops(words: list[dict], color: str = "#ffffff", accent_color: str = "#ffd400",
+                  accent_words: list[str] | None = None, font: str = "Arial", style: str = "Black",
+                  size: float = 0.12, center_x: float = 0.5, center_y: float = 0.5,
+                  track: int | None = None) -> dict:
+    """Words or short phrases that pop in at their times: words=[{"text","start","end"}] in timeline
+    seconds (e.g. key words from transcribe_words, or beat-synced captions you write).
+    accent_words are colored with accent_color. Keep it to a few dozen items per call."""
+    if not words:
+        raise rb.ResolveError("words is empty")
+    t0 = min(w["start"] for w in words)
+    t1 = max(w["end"] for w in words) + 0.1
+    g = fx.text_pops(words, rb.fps(), t0, color, accent_color, font, style, size,
+                     (center_x, center_y), accent_words=accent_words)
+    return rb.add_graphic(g, t0, t1, track)
+
+
+@mcp.tool()
+@_safe
+def find_images(query: str, sources: list[str] | None = None, folders: list[str] | None = None,
+                limit: int = 8) -> dict:
+    """Search images. sources: local (folders + AMG_IMAGE_DIRS), pexels, unsplash (need API keys
+    in env), openverse (free, no key). Returns paths/urls with author and license."""
+    return {"results": im.search(query, sources, folders, limit)}
+
+
+@mcp.tool()
+@_safe
+def place_image(source: str, at_sec: float, duration_sec: float = 2.0, animation: str = "pop",
+                track: int | None = None, keyword: str = "", credits: dict | None = None) -> dict:
+    """Put an image on the timeline at `at_sec` with animation (pop, kenburns, slide_up, fade).
+    source: local path or http(s) URL (downloaded into the project's images/<keyword> folder).
+    The file is imported into the Media Pool under AMG/images/<keyword>."""
+    kw = im.safe_name(keyword or "misc")
+    proj = im.safe_name(rb.project().GetName())
+    if source.startswith(("http://", "https://")):
+        dest = os.path.join(rb.project_paths()["images"], kw)
+        path = im.download(source, dest, keyword or "image", credits)
+    else:
+        path = os.path.expanduser(source)
+        if not os.path.exists(path):
+            raise rb.ResolveError(f"File not found: {path}")
+    item = rb.import_media([path], f"AMG/images/{kw}")[0]
+    track = rb.ensure_track(track)
+    it = rb.place_clip(item, at_sec, duration_sec, track)
+    g = fx.image_anim(int(round(duration_sec * rb.fps())), animation)
+    res = rb.apply_graph(it, g)
+    s, e = rb.item_times(it)
+    res.update({"file": path, "track": track, "start_sec": round(s, 3), "end_sec": round(e, 3)})
+    return res
+
+
+
+# ------------------------------------------------------------ brand kits
+@mcp.tool()
+@_safe
+def brand_show(name: str | None = None) -> dict:
+    """Show a brand kit (default: the active one) and the list of kits, including ready presets:
+    clean_pills, editorial_red, dark_neon, tech_blue, sage_creator (use as `base` in brand_save)."""
+    return {"kit": bk.load(rb.WORK_DIR, name), "available": bk.list_brands(rb.WORK_DIR)}
+
+
+@mcp.tool()
+@_safe
+def brand_save(name: str, settings: dict, base: str | None = None, activate: bool = True) -> dict:
+    """Create/update a client brand kit. `settings` is a partial kit merged over `base` (or the
+    existing kit / default), e.g. {"colors": {"accent": "#FF5A1F", "surface": "#0B1F3A"},
+    "fonts": {"sans": {"family": "Montserrat", "style": "ExtraBold"}},
+    "shape": {"pill_radius": 0.4, "shadow": 0.2}, "motion": {"in": "slide_up"},
+    "text": {"case": "upper", "size_px": 70}}. Sections: fonts, colors, shape, text, motion, layout."""
+    kit = bk.save(rb.WORK_DIR, name, settings, base)
+    if activate:
+        bk.activate(rb.WORK_DIR, name)
+    return {"saved": name, "active": activate, "kit": kit}
+
+
+@mcp.tool()
+@_safe
+def brand_use(name: str) -> dict:
+    """Make a saved brand kit active for all following graphics."""
+    return {"active": name, "kit": bk.activate(rb.WORK_DIR, name)}
+
+
+@mcp.tool()
+@_safe
+def list_fonts(query: str = "") -> dict:
+    """Installed font families and styles (use these exact names in brand kits)."""
+    return {"fonts": bk.find_fonts(query)}
+
+
+def _kit(brand: str | None):
+    return bk.load(rb.WORK_DIR, brand)
+
+
+def _overlay(build, t0: float, t1: float, track: int | None):
+    w, h = rb.resolution()
+    fr = ex.Frame(w, h, rb.fps(), t_clip=t0)
+    return rb.add_graphic(build(fr), t0, t1, track)
+
+
+def _clip_effect(clip_track: int, at_sec: float, build):
+    it = rb.item_at(clip_track, at_sec)
+    t0, t1 = rb.item_times(it)
+    w, h = rb.resolution()
+    fr = ex.Frame(w, h, rb.fps(), t_clip=t0)
+    res = rb.apply_graph(it, build(fr, t0, t1))
+    res.update({"clip": it.GetName(), "clip_start_sec": round(t0, 3), "clip_end_sec": round(t1, 3)})
+    return res
+
+
+def default_engine() -> str:
+    try:
+        with open(os.path.join(rb.WORK_DIR, "panel_settings.json"), encoding="utf-8") as fh:
+            return json.load(fh).get("motion_engine", "hyperframes")
+    except Exception:
+        return "hyperframes"
+
+
+def _pick_engine(template: str, renderer: str) -> str:
+    eng = default_engine() if renderer in ("auto", "", None) else renderer
+    if eng == "hyperframes" and template not in hfr.TEMPLATES:
+        eng = "remotion"  # template exists only in Remotion
+    return eng
+
+
+_RENDERER = threading.local()
+
+
+def _remotion_overlay(template: str, props: dict, t0: float, t1: float, track: int | None, brand: str | None,
+                      renderer: str | None = None):
+    """Render a template (HyperFrames/GSAP or Remotion) to ProRes 4444 (alpha) and place it on the timeline."""
+    kit = _kit(brand)
+    w, h = rb.resolution()
+    f = rb.fps()
+    proj = im.safe_name(rb.project().GetName())
+    out = os.path.join(rb.project_paths()["renders"], f"{template}_{int(time.time() * 1000)}.mov")
+    eng = _pick_engine(template, renderer or getattr(_RENDERER, "value", "auto"))
+    if eng == "hyperframes":
+        hfr.render_clip(template, props, kit, w, h, f, t1 - t0, out)
+    else:
+        rr.render_clip(template, props, kit, w, h, f, t1 - t0, out)
+    item = rb.import_media([out], "AMG/graphics")[0]
+    try:
+        item.SetClipProperty("Alpha mode", "Straight")
+    except Exception:
+        pass
+    track = rb.ensure_track(track)
+    it = rb.place_clip(item, t0, t1 - t0, track)
+    s, e = rb.item_times(it)
+    return {"ok": True, "renderer": eng, "template": template, "file": out, "track": track,
+            "start_sec": round(s, 3), "end_sec": round(e, 3)}
+
+
+# ------------------------------------------------------- explainer graphics
+@mcp.tool()
+@_safe
+def eg_caption(text: str, start_sec: float, end_sec: float, highlight: list[str] | None = None,
+               style: str = "pill", y: float | None = None, x: float = 0.5, size_px: float | None = None,
+               fill: str | None = None, text_color: str | None = None, motion_in: str | None = None,
+               float_px: float = 0.0, highlight_style: str = "color", icon: str | None = None,
+               renderer: str = "auto", brand: str | None = None, track: int | None = None) -> dict:
+    """Caption/key phrase, words revealing one by one. style: pill | accent | glass | outline | plain.
+    highlight: words drawn in the accent color; highlight_style: color | marker | underline.
+    float_px > 0 adds a gentle idle hover (6-10 for floating cards). icon: optional emoji before text.
+    y: 0 bottom .. 1 top (default from brand). size_px: text height at 1080 wide."""
+    if renderer in ("auto", "remotion", "hyperframes"):
+        return _remotion_overlay("Caption", {
+            "text": text, "highlight": highlight or [], "highlightStyle": highlight_style, "style": style,
+            "fill": fill, "textColor": text_color, "y": y, "x": x, "sizePx": size_px, "floatPx": float_px,
+            "icon": icon}, start_sec, end_sec, track, brand)
+    k = _kit(brand)
+    return _overlay(lambda fr: ex.caption_pill(fr, k, text, start_sec, end_sec, highlight, y, x, style,
+                                               fill, text_color, size_px, motion_in, float_px),
+                    start_sec, end_sec, track)
+
+
+@mcp.tool()
+@_safe
+def eg_headline(lead: str, keyword: str, start_sec: float, end_sec: float, keyword_sec: float | None = None,
+                y: float = 0.78, key_scale: float = 6.0, key_color: str | None = None,
+                key_font: str = "display", italic_key: bool = False, renderer: str = "auto",
+                brand: str | None = None, track: int | None = None) -> dict:
+    """Kinetic headline above the speaker: small lead line ("Nobody cares what you") then a huge
+    keyword ("sell") in the display font + accent color at keyword_sec (timeline sec, when it is
+    spoken). key_font: display | sans."""
+    if renderer in ("auto", "remotion", "hyperframes"):
+        return _remotion_overlay("Headline", {
+            "lead": lead, "keyword": keyword, "y": y, "keyScale": key_scale, "keyColor": key_color,
+            "keyFont": key_font, "italicKey": italic_key,
+            "keywordSec": None if keyword_sec is None else max(0.0, keyword_sec - start_sec)},
+            start_sec, end_sec, track, brand)
+    k = _kit(brand)
+    return _overlay(lambda fr: ex.headline(fr, k, lead, keyword, start_sec, end_sec, y, keyword_sec,
+                                           key_scale=min(key_scale, 2.5), key_color=key_color, key_font=key_font),
+                    start_sec, end_sec, track)
+
+
+@mcp.tool()
+@_safe
+def eg_list(items: list[dict], end_sec: float, x: float = 0.5, y_top: float = 0.7, colored: bool = True,
+            direction: str = "right", size_px: float | None = None, numbered: bool = False,
+            renderer: str = "auto", brand: str | None = None, track: int | None = None) -> dict:
+    """List that builds up as the speaker names things: items=[{"text": "Late payments",
+    "start": 3.0, "highlight": [..]}]. colored=True uses the brand palette per item, False uses
+    the surface color. direction: right | left | up | down (where items slide from)."""
+    t0 = min(i["start"] for i in items)
+    if renderer == "remotion":
+        rel = [{**i, "start": round(i["start"] - t0 + 0.05, 3)} for i in items]
+        return _remotion_overlay("List", {"items": rel, "y": y_top, "x": x, "colored": colored,
+                                          "from": direction if direction in ("left", "right", "up") else "right",
+                                          "numbered": numbered, "sizePx": size_px}, t0, end_sec, track, brand)
+    k = _kit(brand)
+    return _overlay(lambda fr: ex.list_items(fr, k, items, end_sec, x, y_top, colored=colored,
+                                             direction=direction, size_px=size_px), t0, end_sec, track)
+
+
+@mcp.tool()
+@_safe
+def eg_big_word(text: str, start_sec: float, end_sec: float, y: float = 0.72, color: str | None = None,
+                size_px: float | None = None, glow: bool = True, outline: bool = False,
+                renderer: str = "auto", brand: str | None = None, track: int | None = None) -> dict:
+    """Huge display-font hook word (e.g. "Denied") with blur-in and slow zoom. outline=True draws
+    it as a hollow stroke."""
+    if renderer in ("auto", "remotion", "hyperframes"):
+        return _remotion_overlay("BigWord", {"text": text, "y": y, "color": color, "sizePx": size_px,
+                                             "outline": outline}, start_sec, end_sec, track, brand)
+    k = _kit(brand)
+    return _overlay(lambda fr: ex.big_word(fr, k, text, start_sec, end_sec, y, color, size_px, glow),
+                    start_sec, end_sec, track)
+
+
+@mcp.tool()
+@_safe
+def project_folder(path: str | None = None) -> dict:
+    """Where this project's rendered graphics and downloaded images are saved: the folder the
+    user picked in the plugin settings + project name. Pass path to override for this project."""
+    if path:
+        rb.set_project_dir(path)
+    return {"project": rb.project().GetName(), **rb.project_paths()}
+
+
+@mcp.tool()
+@_safe
+def eg_stack(top: str, bottom: str, start_sec: float, end_sec: float, y: float = 0.42,
+             pill_color: str | None = None, renderer: str = "auto", brand: str | None = None,
+             track: int | None = None) -> dict:
+    """Two-tier label: caps line on top + outlined glowing accent pill below
+    (e.g. "STRONGER PRESENCE" / "GREATER TRUST"). Remotion only."""
+    return _remotion_overlay("Stack", {"top": top, "bottom": bottom, "y": y, "pillColor": pill_color},
+                             start_sec, end_sec, track, brand)
+
+
+@mcp.tool()
+@_safe
+def eg_kinetic(words: list[dict], start_sec: float, end_sec: float, y: float = 0.4,
+               size_px: float | None = None, renderer: str = "auto", brand: str | None = None,
+               track: int | None = None) -> dict:
+    """Fast one-word-at-a-time kinetic captions for CTA / high-energy parts.
+    words: [{"text": "Just", "start": 12.30, "end": 12.55, "accent": false}, ...] with times in
+    TIMELINE seconds (from transcribe_words); they are shifted to the clip start automatically."""
+    rel = [{"text": w["text"], "start": max(0.0, float(w["start"]) - start_sec),
+            **({"end": float(w["end"]) - start_sec} if w.get("end") is not None else {}),
+            "accent": bool(w.get("accent", False))} for w in words]
+    return _remotion_overlay("Kinetic", {"words": rel, "y": y, "sizePx": size_px}, start_sec, end_sec, track, brand)
+
+
+@mcp.tool()
+@_safe
+def eg_lower_third(name: str, role: str, start_sec: float, end_sec: float, y: float = 0.2,
+                   renderer: str = "auto", brand: str | None = None, track: int | None = None) -> dict:
+    """Name + role plate wiping in from the left with an accent bar."""
+    if renderer in ("auto", "remotion", "hyperframes"):
+        return _remotion_overlay("LowerThird", {"name": name, "role": role, "y": y}, start_sec, end_sec, track, brand)
+    k = _kit(brand)
+    return _overlay(lambda fr: ex.lower_third(fr, k, name, role, start_sec, end_sec, y), start_sec, end_sec, track)
+
+
+@mcp.tool()
+@_safe
+def eg_counter(value: float, start_sec: float, end_sec: float, label: str = "", prefix: str = "",
+               suffix: str = "", decimals: int = 0, count_sec: float = 1.2, y: float = 0.62,
+               color: str | None = None, style: str = "plain", renderer: str = "auto",
+               brand: str | None = None, track: int | None = None) -> dict:
+    """Number counting up from 0 (e.g. prefix="$", value=12500, suffix="+", label="clients").
+    style: plain | glass | pill."""
+    if renderer in ("auto", "remotion", "hyperframes"):
+        return _remotion_overlay("Counter", {"value": value, "prefix": prefix, "suffix": suffix,
+                                             "decimals": decimals, "label": label, "countSec": count_sec,
+                                             "y": y, "color": color, "style": style}, start_sec, end_sec, track, brand)
+    k = _kit(brand)
+    return _overlay(lambda fr: ex.counter(fr, k, value, start_sec, end_sec, label, prefix, suffix,
+                                          decimals, count_sec, y, color), start_sec, end_sec, track)
+
+
+@mcp.tool()
+@_safe
+def eg_focus_brackets(start_sec: float, end_sec: float, x: float = 0.5, y: float = 0.62, w: float = 0.45,
+                      h: float = 0.28, color: str = "#FFFFFF", renderer: str = "auto",
+                      brand: str | None = None, track: int | None = None) -> dict:
+    """Camera-focus corner brackets around a region (x, y = center, w, h in frame fractions)."""
+    if renderer in ("auto", "remotion", "hyperframes"):
+        return _remotion_overlay("Brackets", {"x": x, "y": y, "w": w, "h": h, "color": color},
+                                 start_sec, end_sec, track, brand)
+    k = _kit(brand)
+    return _overlay(lambda fr: ex.focus_brackets(fr, k, start_sec, end_sec, x, y, w, h, color),
+                    start_sec, end_sec, track)
+
+
+@mcp.tool()
+@_safe
+def eg_image_card(source: str, start_sec: float, end_sec: float, x: float = 0.5, y: float = 0.6,
+                  w: float = 0.62, frame: str = "card", tilt: float = 0.0, caption: str | None = None,
+                  float_px: float = 6.0, keyword: str = "", credits: dict | None = None,
+                  brand: str | None = None, track: int | None = None) -> dict:
+    """Image as a designed element: rounded card with shadow, polaroid, or phone frame, springing in,
+    slow Ken Burns zoom, gentle float. source: local path or URL (downloaded to the project folder).
+    frame: card | polaroid | phone | none. tilt in degrees."""
+    kw = im.safe_name(keyword or "misc")
+    proj = im.safe_name(rb.project().GetName())
+    if source.startswith(("http://", "https://")):
+        path = im.download(source, os.path.join(rb.project_paths()["images"], kw), keyword or "image", credits)
+    else:
+        path = os.path.expanduser(source)
+        if not os.path.exists(path):
+            raise rb.ResolveError(f"File not found: {path}")
+    src = rr.stage_asset(path)
+    res = _remotion_overlay("ImageCard", {"src": src, "x": x, "y": y, "w": w, "frame": frame, "tilt": tilt,
+                                          "caption": caption, "floatPx": float_px}, start_sec, end_sec, track, brand)
+    res["image"] = path
+    return res
+
+
+@mcp.tool()
+@_safe
+def eg_backdrop(start_sec: float, end_sec: float, grid: bool = True, glow: bool = False,
+                brand: str | None = None, track: int | None = None) -> dict:
+    """Full-frame brand background clip (paper color + grid / accent glow). Put it on a track BELOW a
+    speaker shrunk with eg_speaker_card(grid=False), or use it for full-screen title moments."""
+    return _remotion_overlay("Backdrop", {"grid": grid, "glow": glow}, start_sec, end_sec, track, brand)
+
+
+@mcp.tool()
+@_safe
+def preview_graphic(template: str, props: dict, at_sec: float = 1.0, duration_sec: float = 3.0,
+                    brand: str | None = None, width: int = 540):
+    """Render ONE still frame of a Remotion template without touching the timeline (cheap design
+    check). template: Caption | Headline | List | Counter | LowerThird | BigWord | Brackets |
+    ImageCard | Backdrop. props as in the eg_* tools (camelCase, times relative to the graphic)."""
+    kit = _kit(brand)
+    try:
+        w, h = rb.resolution()
+        f = rb.fps()
+    except Exception:
+        w, h, f = 1080, 1920, 30.0
+    out = os.path.join(rb.project_paths()["previews"], f"{template}_{int(time.time() * 1000)}.png")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    rr.render_still(template, props, kit, w, h, f, duration_sec, at_sec, out)
+    try:
+        from PIL import Image as PILImage
+        bgc = kit["colors"]["background"]
+        fg = PILImage.open(out).convert("RGBA")
+        base = PILImage.new("RGBA", fg.size, bgc)  # show it over the brand background
+        comp = PILImage.alpha_composite(base, fg).convert("RGB")
+        comp.thumbnail((width, width * 2))
+        small = out[:-4] + "_small.jpg"
+        comp.save(small, quality=85)
+        out = small
+    except Exception:
+        pass
+    return Image(path=out)
+
+
+@mcp.tool()
+@_safe
+def eg_speaker_card(clip_track: int = 1, at_sec: float = 0.0, scale: float | None = None,
+                    x: float | None = None, y: float | None = None, radius_px: float | None = None,
+                    start_sec: float | None = None, end_sec: float | None = None, grid: bool = True,
+                    brand: str | None = None) -> dict:
+    """Put the speaker clip (video track `clip_track`, the clip under `at_sec`) into a rounded card
+    over the brand background (paper color + grid). start_sec/end_sec animate from/back to full
+    frame; omit them to keep the card for the whole clip."""
+    k = _kit(brand)
+    return _clip_effect(clip_track, at_sec, lambda fr, t0, t1: ex.speaker_card(
+        fr, k, t1, scale, x, y, radius_px, start_sec, end_sec, grid))
+
+
+@mcp.tool()
+@_safe
+def eg_punch_in(start_sec: float, end_sec: float, clip_track: int = 1, zoom: float = 1.18,
+                x: float = 0.5, y: float = 0.62) -> dict:
+    """Smooth push-in on the speaker clip between start_sec and end_sec toward (x, y)."""
+    return _clip_effect(clip_track, start_sec, lambda fr, t0, t1: ex.punch_in(fr, start_sec, end_sec, zoom, x, y))
+
+
+@mcp.tool()
+@_safe
+def eg_focus_blur(start_sec: float, end_sec: float, clip_track: int = 1, blur: float = 18.0,
+                  darken: float = 0.55) -> dict:
+    """Blur and darken the speaker clip while cards/lists are on screen."""
+    return _clip_effect(clip_track, start_sec, lambda fr, t0, t1: ex.focus_blur(fr, start_sec, end_sec, blur, darken))
+
+
+@mcp.tool()
+@_safe
+def preview_frame(at_sec: float, width: int = 540):
+    """Render the timeline frame at `at_sec` and return it as an image, to check graphics visually."""
+    path = rb.export_frame(at_sec)
+    try:
+        from PIL import Image as PILImage
+        im_ = PILImage.open(path).convert("RGB")
+        im_.thumbnail((width, width * 2))
+        small = path.rsplit(".", 1)[0] + "_small.jpg"
+        im_.save(small, quality=85)
+        path = small
+    except Exception:
+        pass
+    return Image(path=path)
+
+@mcp.tool()
+@_safe
+def run_resolve_python(code: str) -> dict:
+    """Escape hatch for anything the other tools don't cover. Runs Python with `resolve`,
+    `project`, `timeline`, `fx` (fusion helpers) and `rb` (bridge) in scope.
+    Assign to `result` to return a value. Explain to the user what you're about to change."""
+    env = {"resolve": rb.resolve(), "project": rb.project(), "timeline": rb.timeline(),
+           "fx": fx, "rb": rb, "result": None}
+    exec(compile(code, "<claude>", "exec"), env)
+    r = env.get("result")
+    try:
+        json.dumps(r)
+    except TypeError:
+        r = repr(r)
+    return {"result": r}
+
+
+def main():
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

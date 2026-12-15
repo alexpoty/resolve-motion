@@ -1,0 +1,25 @@
+# environments & deps
+.venv/
+venv/
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+# local config / secrets
+.env
+*.env
+panel_settings.json
+mcp_config.json
+# models, renders, caches
+models/
+previews/
+renders/
+out/
+remotion/public/cache/
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.log
+*.orig
+.DS_Store

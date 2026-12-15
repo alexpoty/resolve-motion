@@ -1,0 +1,25 @@
+[project]
+name = "resolve-motion"
+version = "0.5.0"
+description = "Audio-driven motion graphics for DaVinci Resolve, driven by Claude over MCP"
+requires-python = ">=3.10"
+dependencies = ["mcp>=1.10", "numpy>=1.24", "imageio-ffmpeg>=0.5", "pillow>=10", "certifi", "yt-dlp", "truststore>=0.9; platform_system == 'Darwin'"]
+
+[project.optional-dependencies]
+speech = ["mlx-whisper; platform_system == 'Darwin' and platform_machine == 'arm64'",
+          "faster-whisper; platform_system != 'Darwin' or platform_machine != 'arm64'"]
+api = ["anthropic>=2"]
+dev = ["pytest", "lupa"]
+
+[project.scripts]
+resolve-motion = "amg.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["amg"]
+
+[tool.setuptools.package-data]
+amg = ["panel/*.html"]

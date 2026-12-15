@@ -1,0 +1,70 @@
+{
+ "name": "clean_pills",
+ "description": "Light grid background, dark capsules, white sans text, gold accent",
+ "fonts": {
+  "sans": {
+   "family": "Helvetica Neue",
+   "style": "Bold"
+  },
+  "sans_regular": {
+   "family": "Helvetica Neue",
+   "style": "Medium"
+  },
+  "display": {
+   "family": "Didot",
+   "style": "Bold"
+  }
+ },
+ "colors": {
+  "background": "#F5F5F7",
+  "grid": "#E0E0E0",
+  "surface": "#121214",
+  "surface_opacity": 0.9,
+  "text": "#FFFFFF",
+  "text_dark": "#111111",
+  "accent": "#F5C518",
+  "accent2": "#3DDC84",
+  "palette": [
+   "#4E6E42",
+   "#D35400",
+   "#4A6A8A",
+   "#8E44AD"
+  ],
+  "alert": "#E74C3C"
+ },
+ "shape": {
+  "pill_radius": 1.0,
+  "card_radius_px": 36,
+  "pad_x_px": 34,
+  "pad_y_px": 18,
+  "border_px": 0,
+  "border_color": "#F5C518",
+  "shadow": 0.35
+ },
+ "text": {
+  "size_px": 64,
+  "big_size_px": 260,
+  "case": "as_is",
+  "tracking": 1.0
+ },
+ "motion": {
+  "in": "premium",
+  "out": "fade",
+  "in_frames": 9,
+  "out_frames": 6,
+  "stagger_sec": 0.12
+ },
+ "layout": {
+  "caption_y": 0.78,
+  "safe_x": 0.07,
+  "speaker_card": {
+   "x": 0.5,
+   "y": 0.5,
+   "scale": 0.78,
+   "radius_px": 40
+  }
+ },
+ "calibration": {
+  "em_per_size": 1.0
+ }
+}

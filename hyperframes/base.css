@@ -1,0 +1,9 @@
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{overflow:hidden;background:transparent}
+#stage{position:relative;width:100%;height:100%}
+.abs{position:absolute}
+.m{display:inline-block;overflow:hidden;vertical-align:bottom;padding:0.02em 0.06em 0.1em;margin:-0.02em -0.06em -0.1em}
+.w{display:inline-block;position:relative;will-change:transform}
+.w b{font-weight:inherit;position:relative}
+.hl{padding:0 0.12em}
+.mk{position:absolute;left:0;right:0;top:0.08em;bottom:0.02em;border-radius:0.14em;transform-origin:left center;transform:scaleX(0)}

@@ -1,0 +1,286 @@
+"""AI engines for the in-Resolve panel.
+
+subscription  - runs the Claude Code CLI (`claude -p`) with this plugin's MCP server.
+                Uses the person's Claude plan; no separate API bill.
+api           - calls the Claude API directly with an API key / `ant auth login`.
+                Pay per token; prompt caching keeps repeat context cheap.
+
+Both yield events: {"type": "text"|"tool"|"tool_result"|"image"|"done"|"error", ...}
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import shutil
+import subprocess
+import sys
+from typing import Iterator
+
+SYSTEM_PROMPT = """You are the motion designer inside "Resolve Motion", a panel in DaVinci Resolve Studio.
+The user edits expert / explainer / talking-head videos (often 9:16 reels) and writes in Russian:
+answer in Russian, briefly.
+Honesty: if there is no speech/audio, or a search/tool fails, say so plainly and ask. Never invent
+spoken text, quotes or facts and present them as coming from the video. Proposing text is fine only
+if you clearly label it as your suggestion.
+
+You control Resolve only through the resolve-motion tools. Workflow:
+1. If the user attached style references (images or frame sheets): study palette, typography
+   (closest installed fonts via list_fonts), shapes (pills, cards, radii, borders, shadows),
+   background, text case and motion feel. Save them as a brand kit with brand_save (ask for or
+   invent a short client name) and say in 2-3 lines what you took from the references.
+2. For a video: transcribe_words, then plan graphics by meaning (hook word, key phrases with
+   1-2 highlighted words, lists as they are spoken, numbers as counters, name plate, speaker card
+   on brand background for sections, punch-ins for emphasis). Then place them with eg_* tools. Files go to project_folder() (the folder the user picked in settings).
+   Text, cards and images render into transparent clips. Engine: renderer="auto" uses the user's
+   setting (HyperFrames/GSAP by default for Caption, Headline, Stack, Kinetic, List; other
+   templates use Remotion). Pick styles (pill/glass/accent/marker/polaroid/phone) that match the
+   brand references; eg_stack for two-tier labels, eg_kinetic for fast word-by-word CTA parts.
+3. Use preview_graphic for a cheap design check before rendering, and preview_frame on 2-3 key
+   moments of the timeline afterwards; fix layout problems.
+4. Visuals for spoken keywords: find_images (user folders first, then stocks) and place_image.
+Be economical: batch independent tool calls, don't re-run transcription, use preview_frame
+sparingly, keep replies short. Never cover the speaker's face; respect safe margins."""
+
+TOOL_PREFIX = "mcp__resolve-motion__"
+
+
+def find_claude() -> str | None:
+    cands = [shutil.which("claude"),
+             os.path.expanduser("~/.local/bin/claude"),
+             os.path.expanduser("~/.claude/local/claude"),
+             "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+    found = next((c for c in cands if c and os.path.exists(c)), None)
+    return found or _desktop_claude()
+
+
+def _desktop_claude() -> str | None:
+    """Claude Code bundled inside the Claude desktop app (newest version)."""
+    import glob
+    import re
+    pats = [os.path.expanduser("~/Library/Application Support/Claude/claude-code/*/*/claude.app/Contents/MacOS/claude"),
+            os.path.expanduser("~/Library/Application Support/Claude/claude-code/*/claude")]
+    hits = [p for pat in pats for p in glob.glob(pat) if os.access(p, os.X_OK)]
+
+    def ver(p):
+        m = re.search(r"claude-code/(\d+)\.(\d+)\.(\d+)", p)
+        return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+    hits.sort(key=lambda p: (ver(p), os.path.getmtime(p)), reverse=True)
+    return hits[0] if hits else None
+
+
+def _attach_text(message: str, refs: list) -> str:
+    if not refs:
+        return message
+    lines = "\n".join(f"- {p}" for p in refs)
+    return f"{message}\n\nПрикреплённые референсы (открой их Read):\n{lines}"
+
+
+# ----------------------------------------------------------- subscription
+class SubscriptionEngine:
+    """Claude Code CLI in print mode, resuming one session per panel conversation."""
+
+    name = "subscription"
+
+    def __init__(self, work_dir: str, python: str = sys.executable, model: str | None = None):
+        self.work_dir = work_dir
+        self.python = python
+        self.model = model
+        self.session_id: str | None = None
+        self.proc: subprocess.Popen | None = None
+        os.makedirs(work_dir, exist_ok=True)
+        self.mcp_config = os.path.join(work_dir, "mcp_config.json")
+        with open(self.mcp_config, "w", encoding="utf-8") as fh:
+            json.dump({"mcpServers": {"resolve-motion": {
+                "command": python, "args": ["-m", "amg.server"],
+                "env": {k: os.environ[k] for k in ("PEXELS_API_KEY", "UNSPLASH_ACCESS_KEY", "AMG_WORK_DIR", "AMG_REMOTION_DIR", "AMG_HYPERFRAMES_DIR",
+                                                   "AMG_IMAGE_DIRS") if os.environ.get(k)}}}}, fh)
+
+    def reset(self):
+        self.session_id = None
+
+    def cancel(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+
+    def command(self, message: str, refs: list) -> list:
+        exe = find_claude()
+        if not exe:
+            raise RuntimeError("Claude Code не найден. Установи: curl -fsSL https://claude.ai/install.sh | bash, "
+                               "потом в Терминале один раз запусти `claude` и войди в аккаунт.")
+        cmd = [exe, "-p", _attach_text(message, refs),
+               "--output-format", "stream-json", "--verbose",
+               "--mcp-config", self.mcp_config, "--strict-mcp-config",
+               "--allowedTools", "mcp__resolve-motion", "Read", "Glob",
+               "--append-system-prompt", SYSTEM_PROMPT]
+        if self.model:
+            cmd += ["--model", self.model]
+        if self.session_id:
+            cmd += ["--resume", self.session_id]
+        return cmd
+
+    def run(self, message: str, refs: list) -> Iterator[dict]:
+        cmd = self.command(message, refs)
+        env = dict(os.environ)
+        env["PATH"] = env.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin:" + os.path.expanduser("~/.local/bin")
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                     cwd=self.work_dir, env=env)
+        yield from parse_stream_json(self.proc.stdout, self)
+        self.proc.wait()
+        if self.proc.returncode not in (0, None, -15):
+            err = (self.proc.stderr.read() or "").strip()[-800:]
+            yield {"type": "error", "text": err or f"claude exited {self.proc.returncode}"}
+
+
+def parse_stream_json(lines, engine=None) -> Iterator[dict]:
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        t = ev.get("type")
+        if t == "system" and ev.get("session_id") and engine is not None:
+            engine.session_id = ev["session_id"]
+        elif t == "assistant":
+            for b in ev.get("message", {}).get("content", []):
+                if b.get("type") == "text" and b.get("text", "").strip():
+                    yield {"type": "text", "text": b["text"]}
+                elif b.get("type") == "tool_use":
+                    yield {"type": "tool", "name": b.get("name", "").replace(TOOL_PREFIX, ""),
+                           "input": b.get("input", {})}
+        elif t == "user":
+            for b in ev.get("message", {}).get("content", []) or []:
+                if isinstance(b, dict) and b.get("type") == "tool_result":
+                    yield {"type": "tool_result", "error": bool(b.get("is_error"))}
+        elif t == "result":
+            if engine is not None and ev.get("session_id"):
+                engine.session_id = ev["session_id"]
+            yield {"type": "done", "cost_usd": ev.get("total_cost_usd"), "usage": ev.get("usage"),
+                   "error": ev.get("is_error", False),
+                   "text": ev.get("result") if ev.get("is_error") else None}
+
+
+# -------------------------------------------------------------------- api
+MODELS = {
+    "claude-opus-5-5": "Opus 5.5 - лучшее качество ($4 / $20 за 1M токенов)",
+    "claude-sonnet-5-5": "Sonnet 5.5 - дешевле и быстрее ($2 / $10)",
+    "claude-haiku-5-5": "Haiku 5.5 - самый дешёвый ($0.10 / $0.50)",
+}
+
+
+def _media_type(path: str) -> str:
+    ext = os.path.splitext(path)[1].lower()
+    return {".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}.get(ext, "image/jpeg")
+
+
+def _img_block(path: str) -> dict:
+    with open(path, "rb") as fh:
+        data = base64.standard_b64encode(fh.read()).decode()
+    return {"type": "image", "source": {"type": "base64", "media_type": _media_type(path), "data": data}}
+
+
+class ApiEngine:
+    """Manual tool-use loop over the same tools the MCP server exposes."""
+
+    name = "api"
+
+    def __init__(self, model: str = "claude-opus-5-5", effort: str = "medium", api_key: str | None = None):
+        import anthropic  # optional dependency
+        self.client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
+        self.model = model
+        self.effort = effort
+        self.messages: list = []
+        self._cancel = False
+        self.tools, self.funcs = self._load_tools()
+
+    @staticmethod
+    def _load_tools():
+        from . import server as srv
+        listed = asyncio.run(srv.mcp.list_tools())
+        tools = [{"name": t.name, "description": t.description or "", "input_schema": getattr(t, "input_schema", None) or getattr(t, "inputSchema")}
+                 for t in sorted(listed, key=lambda t: t.name)]
+        funcs = {t["name"]: getattr(srv, t["name"]) for t in tools}
+        return tools, funcs
+
+    def reset(self):
+        self.messages = []
+
+    def cancel(self):
+        self._cancel = True
+
+    def _run_tool(self, name: str, args: dict):
+        fn = self.funcs.get(name)
+        if fn is None:
+            return [{"type": "text", "text": f"Unknown tool {name}"}], True
+        res = fn(**args)
+        path = getattr(res, "path", None) or getattr(res, "_path", None)
+        if path and os.path.exists(str(path)):  # Image from preview_frame
+            return [_img_block(str(path))], False
+        is_err = isinstance(res, dict) and "error" in res
+        return [{"type": "text", "text": json.dumps(res, ensure_ascii=False)[:20000]}], is_err
+
+    def run(self, message: str, refs: list) -> Iterator[dict]:
+        self._cancel = False
+        content = [_img_block(p) for p in refs if os.path.splitext(p)[1].lower() in
+                   (".png", ".jpg", ".jpeg", ".webp", ".gif")]
+        content.append({"type": "text", "text": message})
+        self.messages.append({"role": "user", "content": content})
+        total = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
+        for _ in range(60):
+            if self._cancel:
+                yield {"type": "done", "cancelled": True, "usage": total}
+                return
+            resp = self.client.beta.messages.create(
+                model=self.model, max_tokens=16000,
+                system=[{"type": "text", "text": SYSTEM_PROMPT}],
+                tools=self.tools, messages=self.messages,
+                cache_control={"type": "ephemeral"},
+                output_config={"effort": self.effort},
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+            )
+            u = resp.usage
+            total["input"] += u.input_tokens or 0
+            total["output"] += u.output_tokens or 0
+            total["cache_read"] += getattr(u, "cache_read_input_tokens", 0) or 0
+            total["cache_write"] += getattr(u, "cache_creation_input_tokens", 0) or 0
+            self.messages.append({"role": "assistant", "content": resp.content})
+            for b in resp.content:
+                if b.type == "text" and b.text.strip():
+                    yield {"type": "text", "text": b.text}
+            if resp.stop_reason == "refusal":
+                yield {"type": "error", "text": "Модель отказалась выполнять запрос."}
+                break
+            if resp.stop_reason == "pause_turn":
+                continue
+            calls = [b for b in resp.content if b.type == "tool_use"]
+            if resp.stop_reason != "tool_use" or not calls:
+                break
+            results = []
+            for c in calls:
+                yield {"type": "tool", "name": c.name, "input": c.input}
+                try:
+                    out, err = self._run_tool(c.name, dict(c.input or {}))
+                except Exception as e:  # tool crashed: tell the model, keep going
+                    out, err = [{"type": "text", "text": f"{type(e).__name__}: {e}"}], True
+                yield {"type": "tool_result", "error": err}
+                results.append({"type": "tool_result", "tool_use_id": c.id, "content": out, "is_error": err})
+            self.messages.append({"role": "user", "content": results})
+        yield {"type": "done", "usage": total, "cost_usd": estimate_cost(self.model, total)}
+
+
+PRICES = {  # $ per 1M tokens: input, output (cache read = 0.1x input, write = 1.25x input)
+    "claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50),
+}
+
+
+def estimate_cost(model: str, u: dict) -> float | None:
+    p = PRICES.get(model)
+    if not p:
+        return None
+    i, o = p
+    return round((u["input"] * i + u["cache_read"] * i * 0.1 + u["cache_write"] * i * 1.25
+                  + u["output"] * o) / 1e6, 4)
