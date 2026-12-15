@@ -66,7 +66,7 @@ def pick_folder(current: str = "") -> dict:
         else os.path.expanduser("~/Movies")
     script = (f'POSIX path of (choose folder with prompt "Where to save graphics and images" '
               f'default location (POSIX file "{start}"))')
-    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=600)
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     path = r.stdout.strip().rstrip("/")
     if r.returncode != 0 or not path:
         return {"cancelled": True}
@@ -83,7 +83,7 @@ def frame_sheet(video: str, out_dir: str, n: int = 6) -> str:
     """Contact sheet of n frames (one image = far fewer tokens than n images)."""
     from .audio import ffmpeg_exe
     ff = ffmpeg_exe()
-    probe = subprocess.run([ff, "-i", video], capture_output=True, text=True).stderr
+    probe = subprocess.run([ff, "-i", video], capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
     m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", probe)
     dur = (int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))) if m else 10.0
     fps = max(n / max(dur, 0.1), 0.05)
@@ -221,7 +221,7 @@ def start_render_all():
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.3"
+    server_version = "ResolveMotion/0.0.4"
 
     def log_message(self, *a):  # quiet
         pass

@@ -48,6 +48,10 @@ You control Resolve only through the resolve-motion tools. Workflow:
    find_images (user folders first, then stocks) and show it with eg_image_card (short caption,
    1-3 words) for 1.5-3 s, usually above or beside the text, never over the face. About one image
    per 8-12 s of speech, not on every sentence. Never repeat the same image.
+Never invent names, titles or claims for name plates or captions (not from the project name, file
+names or logos): ask the user, or leave the name plate out. Use only HyperFrames-capable templates
+with renderer="auto"; if HyperFrames previews fail, tell the user the error instead of silently
+switching every graphic to Remotion.
 Be economical: batch independent tool calls, don't re-run transcription, use preview_frame
 sparingly, keep replies short. Never cover the speaker's face; respect safe margins."""
 
@@ -132,7 +136,7 @@ class SubscriptionEngine:
         cmd = self.command(message, refs)
         env = dict(os.environ)
         env["PATH"] = env.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin:" + os.path.expanduser("~/.local/bin")
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                      cwd=self.work_dir, env=env)
         yield from parse_stream_json(self.proc.stdout, self)
         self.proc.wait()

@@ -145,7 +145,7 @@ def _run(args: list, timeout: int) -> None:
     browser = os.environ.get("AMG_BROWSER_EXECUTABLE")
     if browser:
         args = args + [f"--browser-executable={browser}"]
-    r = subprocess.run(args, cwd=REMOTION_DIR, env=_env(), capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run(args, cwd=REMOTION_DIR, env=_env(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     if r.returncode != 0:
         raise RenderError((r.stderr or r.stdout)[-1500:])
 

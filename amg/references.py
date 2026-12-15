@@ -101,7 +101,7 @@ def _screenshot(url: str, out: str) -> bool:
         return False
     r = subprocess.run([b, "--headless=new", "--hide-scrollbars", "--disable-gpu", "--window-size=1280,2000",
                         f"--screenshot={out}", "--virtual-time-budget=6000", url],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     return r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 2000
 
 

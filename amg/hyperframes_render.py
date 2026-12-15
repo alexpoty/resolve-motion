@@ -121,7 +121,7 @@ def render_clip(template: str, props: dict, kit: dict, width: int, height: int, 
         fps_arg = "30000/1001" if abs(fps - 29.97) < 0.01 else "24000/1001" if abs(fps - 23.976) < 0.01 \
             else "60000/1001" if abs(fps - 59.94) < 0.01 else str(int(round(fps)))
         r = subprocess.run([_bin(), "render", work, "--format", "mov", "--fps", fps_arg, "-o", out_path, "--quiet"],
-                           capture_output=True, text=True, timeout=timeout, env=env)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
         if r.returncode != 0 or not os.path.exists(out_path):
             raise RenderError((r.stderr or r.stdout)[-1500:])
         return out_path
@@ -141,7 +141,7 @@ def render_still(template: str, props: dict, kit: dict, width: int, height: int,
         if os.environ.get("AMG_BROWSER_EXECUTABLE"):
             env.setdefault("HYPERFRAMES_BROWSER_PATH", os.environ["AMG_BROWSER_EXECUTABLE"])
         r = subprocess.run([_bin(), "snapshot", work, "--at", f"{max(0.0, at_sec):.3f}", "--no-end", "-o", snap],
-                           capture_output=True, text=True, timeout=timeout, env=env)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
         pngs = sorted(glob.glob(os.path.join(snap, "**", "*.png"), recursive=True))
         if r.returncode != 0 or not pngs:
             raise RenderError((r.stderr or r.stdout)[-1500:] or "snapshot produced no image")
