@@ -18,7 +18,7 @@ _DEV = os.path.normpath(os.path.join(HERE, "..", "hyperframes"))
 HF_DIR = os.environ.get("AMG_HYPERFRAMES_DIR") or (
     _DEV if os.path.isfile(os.path.join(_DEV, "templates.js"))
     else os.path.expanduser("~/Movies/ResolveMotion/hyperframes"))
-TEMPLATES = ["Caption", "Headline", "Stack", "Kinetic", "List", "ImageCard", "Subtitles"]
+TEMPLATES = ["Caption", "Headline", "Stack", "Kinetic", "List", "ImageCard", "Subtitles", "TitleCard", "Transition"]
 LOOKS = {
     # calm editorial look: one clean sans
     "clean": {"sans": {"family": "Inter", "style": "SemiBold"}, "display": {"family": "Inter", "style": "ExtraBold"}},

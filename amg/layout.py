@@ -53,6 +53,8 @@ def height(template: str, props: dict, aspect: float) -> float:
     if template == "ImageCard":
         w = float(props.get("w") or 0.62)
         return min(0.6, w * aspect * 0.75 + 0.04)
+    if template == "TitleCard":
+        return 1.0  # full screen
     if template == "LowerThird":
         return 0.08 * k
     return 0.1 * k

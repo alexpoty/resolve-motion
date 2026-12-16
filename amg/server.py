@@ -411,7 +411,7 @@ def render_and_place(template: str, props: dict, t0: float, t1: float, track: in
             "start_sec": round(s, 3), "end_sec": round(e, 3)}
 
 
-TEXT_TEMPLATES = {"Caption", "Headline", "Stack", "Kinetic", "List", "BigWord", "ImageCard", "LowerThird", "Counter"}
+TEXT_TEMPLATES = {"TitleCard", "Caption", "Headline", "Stack", "Kinetic", "List", "BigWord", "ImageCard", "LowerThird", "Counter"}
 
 
 def _reel_file() -> str:
@@ -665,6 +665,38 @@ def eg_headline(lead: str, keyword: str, start_sec: float, end_sec: float, keywo
     return _overlay(lambda fr: ex.headline(fr, k, lead, keyword, start_sec, end_sec, 0.78 if y is None else y, keyword_sec,
                                            key_scale=min(key_scale, 2.5), key_color=key_color, key_font=key_font),
                     start_sec, end_sec, track)
+
+
+@mcp.tool()
+@_safe
+def eg_title_card(title: str, start_sec: float, end_sec: float, highlight: list[str] | None = None,
+                  kicker: str = "", number: str | None = None, sub: str = "", bg: str | None = None,
+                  ink: str | None = None, transition: str = "wipe", scale: float = 1.0,
+                  brand: str | None = None, track: int | None = None) -> dict:
+    """FULL-SCREEN title card that covers the video (reel-style interstitial, e.g. a cream card
+    "3 nerves you can mobilize" or a section card "2 · Radial nerve"). Use for section breaks or the
+    hook/CTA when the reference reel has such cards; keep them short (1-2.5 s). highlight: words in the
+    accent color. number: section badge. bg/ink: card and text colors (default: the reel theme's
+    cardBg/cardInk, else cream #F3EDE3 + dark ink). transition: wipe | fade. HyperFrames only."""
+    return _remotion_overlay("TitleCard", {
+        "title": title, "highlight": highlight or [], "kicker": kicker, "number": number, "sub": sub,
+        "bg": bg, "ink": ink, "transition": transition if transition in ("wipe", "fade") else "wipe",
+        "scale": scale, "y": 0.5}, start_sec, end_sec, track, brand, "hyperframes")
+
+
+@mcp.tool()
+@_safe
+def eg_transition(at_sec: float, style: str = "wipe", duration: float = 0.5, color: str | None = None,
+                  direction: str = "left", track: int | None = None) -> dict:
+    """Graphic transition centered on a cut or section change at at_sec (timeline sec), copied from the
+    reference reel: wipe (color panel sweeps across) | flash (white flash) | circle | bars | blur.
+    color: default accent (flash: white). direction (wipe): left | right | up | down. 0.3-0.7 s.
+    It covers the frame for a moment, so the cut underneath is hidden. HyperFrames only."""
+    d = max(0.2, min(1.5, float(duration)))
+    return _remotion_overlay("Transition", {
+        "style": style if style in ("wipe", "flash", "circle", "bars", "blur") else "wipe",
+        "color": color, "direction": direction, "y": 0.5}, max(0.0, at_sec - d / 2), at_sec + d / 2,
+        track, None, "hyperframes")
 
 
 @mcp.tool()

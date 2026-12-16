@@ -10,6 +10,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -221,7 +222,7 @@ def start_render_all():
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.8"
+    server_version = "ResolveMotion/0.0.9"
 
     def log_message(self, *a):  # quiet
         pass
@@ -421,17 +422,31 @@ class Handler(BaseHTTPRequestHandler):
             if SESSION.busy:
                 return self._json({"error": "Still working on the previous request"}, 409)
             msg = (data.get("message") or "").strip()
-            refs, links = [], []
+            refs, links, imgs = [], [], []
             for rid in data.get("refs", []):
                 r = refs_lib.get(rid)
                 if not r:
                     continue
+                if r.get("kind") == "image" and r.get("file") and os.path.exists(r["file"]):
+                    try:  # dropped photos also go to the project's assets/images, ready to place
+                        d = rb.project_paths()["images"]
+                        dst = os.path.join(d, r.get("name") or os.path.basename(r["file"]))
+                        if not os.path.exists(dst):
+                            shutil.copy2(r["file"], dst)
+                        imgs.append(dst)
+                    except Exception:
+                        pass
                 if r.get("preview"):
                     refs.append(r["preview"])
                 if r.get("url"):
                     links.append(r["url"])
             if links:
                 msg += "\n\nReference links: " + ", ".join(links)
+            if imgs:
+                msg += ("\n\nImages the user attached, copied to the project's assets/images: " + ", ".join(imgs) +
+                        "\nIf they answer your 'Images needed' list (or are clearly photos to show, not style references), "
+                        "place them with eg_image_card(source=<path>) at the moments they were meant for, replacing "
+                        "any placeholder/icon draft there (delete_draft). Say what went where.")
             if not msg and not refs:
                 return self._json({"error": "empty"}, 400)
             return self._json({"job": SESSION.start(msg or "Study the attached references and build a brand kit.", refs)})

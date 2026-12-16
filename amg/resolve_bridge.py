@@ -173,7 +173,10 @@ def item_times(it) -> tuple[float, float]:
 def render_timeline_audio(timeout: float = 600) -> str:
     """Render the timeline's audio mix to a WAV and return its path."""
     p = project()
-    out_dir = os.path.join(WORK_DIR, "audio")
+    try:  # the Resolve project's own folder: <save>/<project>/assets/audio
+        out_dir = project_paths()["audio"]
+    except Exception:
+        out_dir = os.path.join(WORK_DIR, "audio")
     os.makedirs(out_dir, exist_ok=True)
     name = f"mix_{int(time.time())}"
     p.SetCurrentRenderMode(1)
@@ -562,7 +565,8 @@ def project_dir() -> str:
     return os.path.join(save_root(), re.sub(r"[^\w\-. ]+", "_", name).strip() or "project")
 
 
-SUBDIRS = {"renders": "renders", "images": os.path.join("assets", "images"), "icons": os.path.join("assets", "icons"),
+SUBDIRS = {"renders": "renders", "audio": os.path.join("assets", "audio"),
+           "images": os.path.join("assets", "images"), "icons": os.path.join("assets", "icons"),
            "references": "references", "previews": "previews"}
 
 

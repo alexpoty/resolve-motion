@@ -383,7 +383,7 @@ def test_panel_server_endpoints():
     # chat + SSE; refs outside REFS_DIR are dropped
     job = json.loads(req("/api/chat", {"message": "тест", "refs": [up["id"], "/etc/passwd"]}))["job"]
     stream = urllib.request.urlopen(base + "/api/stream?job=" + job).read().decode()
-    assert "эхо: тест 1" in stream and '"end"' in stream
+    assert "эхо: тест" in stream and "Images the user attached" in stream and '"end"' in stream
     srv.shutdown()
 
 

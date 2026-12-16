@@ -114,6 +114,66 @@
     outro(wrap);
   };
 
+  // ---------------------------------------------------------------- TitleCard
+  // Full-screen interstitial (reel-style cream card): optional number/kicker, big title with accent words.
+  B.TitleCard = () => {
+    const bg = P.bg || TH.cardBg || "#F3EDE3";
+    const ink = P.ink || TH.cardInk || (lum(bg) > 0.6 ? "#16161a" : "#ffffff");
+    const size = Math.min(BASE * 1.55 * (P.scale || 1), (W * 0.86) / Math.max(4, Math.max(...String(P.title).split(/\s+/).map((w) => w.length)) * 0.6));
+    const wrap = el(`<div class="abs" style="inset:0;background:${bg};display:flex;flex-direction:column;justify-content:center;align-items:${align};
+      ${leftPad}padding-right:${W * K.layout.safe_x}px;padding-left:${W * K.layout.safe_x}px;gap:${size * 0.35}px;${SANS}color:${ink}">
+      ${P.number != null && P.number !== "" ? `<div class="num" style="font-size:${size * 0.9}px;line-height:1;width:${size * 1.4}px;height:${size * 1.4}px;border-radius:999px;
+        display:flex;align-items:center;justify-content:center;background:${ACC};color:${onAcc}">${esc(P.number)}</div>` : ""}
+      ${P.kicker ? `<div class="kick" style="font-size:${size * 0.38}px;opacity:.7;text-transform:uppercase;letter-spacing:0.14em">${words(P.kicker)}</div>` : ""}
+      <div class="ttl" style="font-size:${size}px;line-height:1.05;letter-spacing:${TH.tracking}em;text-align:${TH.align === "left" ? "left" : "center"};max-width:${W * 0.86}px">${words(P.title, P.highlight)}</div>
+      ${P.sub ? `<div class="sub" style="font-size:${size * 0.42}px;opacity:.75;text-align:center;max-width:${W * 0.8}px">${words(P.sub)}</div>` : ""}</div>`);
+    root.appendChild(wrap);
+    wrap.querySelectorAll(".ttl .hl b").forEach((b) => b.style.color = ACC);
+    const inn = P.transition || "wipe";
+    if (inn === "fade") tl.fromTo(wrap, { opacity: 0 }, { opacity: 1, duration: SP(0.35), ease: "power1.out" }, 0);
+    else tl.fromTo(wrap, { clipPath: "inset(100% 0 0 0)" }, { clipPath: "inset(0% 0 0 0)", duration: SP(0.5), ease: "expo.inOut" }, 0);
+    const num = wrap.querySelector(".num");
+    if (num) tl.fromTo(num, { scale: 0, opacity: 0 }, { scale: 1, opacity: 1, duration: SP(0.45), ease: "expo.out" }, 0.25);
+    enter(wrap.querySelectorAll(".kick .w"), 0.3, 0.04);
+    enter(wrap.querySelectorAll(".ttl .w"), 0.38);
+    highlight(wrap.querySelector(".ttl"), 0.7);
+    wrap.querySelectorAll(".ttl .hl b").forEach((b) => { if (TH.highlight === "box") b.style.color = onAcc; });
+    enter(wrap.querySelectorAll(".sub .w"), 0.6, 0.03);
+    if (inn === "fade") tl.to(wrap, { opacity: 0, duration: 0.3, ease: "power1.in" }, Math.max(0.6, D - 0.3));
+    else tl.to(wrap, { clipPath: "inset(0 0 100% 0)", duration: SP(0.45), ease: "expo.inOut" }, Math.max(0.6, D - 0.45));
+  };
+
+  // --------------------------------------------------------------- Transition
+  // Short full-screen transition over a cut: wipe | flash | circle | bars | blur. Peak = middle of the clip.
+  B.Transition = () => {
+    const c = P.color || ACC, st = P.style || "wipe", m = D / 2, dir = P.direction || "left";
+    if (st === "flash") {
+      const f = el(`<div class="abs" style="inset:0;background:${P.color || "#ffffff"}"></div>`); root.appendChild(f);
+      tl.fromTo(f, { opacity: 0 }, { opacity: 0.95, duration: m * 0.8, ease: "power2.in" }, 0);
+      tl.to(f, { opacity: 0, duration: m, ease: "power2.out" }, m);
+    } else if (st === "circle") {
+      const f = el(`<div class="abs" style="inset:0;background:${c}"></div>`); root.appendChild(f);
+      tl.fromTo(f, { clipPath: "circle(0% at 50% 50%)" }, { clipPath: "circle(75% at 50% 50%)", duration: m, ease: "expo.in" }, 0);
+      tl.to(f, { clipPath: "circle(0% at 50% 50%)", duration: m, ease: "expo.out" }, m);
+    } else if (st === "bars") {
+      const n = 5;
+      for (let i = 0; i < n; i++) {
+        const b = el(`<div class="abs" style="left:0;right:0;top:${(i * 100) / n}%;height:${100 / n + 0.2}%;background:${i % 2 ? rgba(c, 0.9) : c}"></div>`); root.appendChild(b);
+        tl.fromTo(b, { xPercent: i % 2 ? 100 : -100 }, { xPercent: 0, duration: m * 0.9, ease: "expo.in" }, i * 0.02);
+        tl.to(b, { xPercent: i % 2 ? -100 : 100, duration: m * 0.9, ease: "expo.out" }, m + i * 0.02);
+      }
+    } else if (st === "blur") {
+      const f = el(`<div class="abs" style="inset:0;backdrop-filter:blur(0px);-webkit-backdrop-filter:blur(0px)"></div>`); root.appendChild(f);
+      tl.fromTo(f, { backdropFilter: "blur(0px)" }, { backdropFilter: `blur(${30 * s}px)`, duration: m, ease: "power2.in" }, 0);
+      tl.to(f, { backdropFilter: "blur(0px)", duration: m, ease: "power2.out" }, m);
+    } else {  // wipe: a color panel sweeps over the cut and off the other side
+      const f = el(`<div class="abs" style="inset:0;background:${c}"></div>`); root.appendChild(f);
+      const a = dir === "up" ? "yPercent" : "xPercent", sg = dir === "right" || dir === "down" ? -1 : 1;
+      tl.fromTo(f, { [a]: 100 * sg }, { [a]: 0, duration: m, ease: "expo.in" }, 0);
+      tl.to(f, { [a]: -100 * sg, duration: m, ease: "expo.out" }, m);
+    }
+  };
+
   // ----------------------------------------------------------------- Headline
   B.Headline = () => {
     const lead = (P.leadSize ? P.leadSize * s : BASE * 0.62);
