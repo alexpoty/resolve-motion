@@ -430,7 +430,11 @@ class Handler(BaseHTTPRequestHandler):
                 if r.get("kind") == "image" and r.get("file") and os.path.exists(r["file"]):
                     try:  # dropped photos also go to the project's assets/images, ready to place
                         d = rb.project_paths()["images"]
-                        dst = os.path.join(d, r.get("name") or os.path.basename(r["file"]))
+                        nm = r.get("name") or os.path.basename(r["file"])
+                        dst, n = os.path.join(d, nm), 1
+                        while os.path.exists(dst) and os.path.getsize(dst) != os.path.getsize(r["file"]):
+                            stem, ext = os.path.splitext(nm)  # same name, different photo: keep both
+                            dst, n = os.path.join(d, f"{stem}_{n}{ext}"), n + 1
                         if not os.path.exists(dst):
                             shutil.copy2(r["file"], dst)
                         imgs.append(dst)

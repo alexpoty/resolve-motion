@@ -158,14 +158,15 @@
     } else if (st === "bars") {
       const n = 5;
       for (let i = 0; i < n; i++) {
-        const b = el(`<div class="abs" style="left:0;right:0;top:${(i * 100) / n}%;height:${100 / n + 0.2}%;background:${i % 2 ? rgba(c, 0.9) : c}"></div>`); root.appendChild(b);
-        tl.fromTo(b, { xPercent: i % 2 ? 100 : -100 }, { xPercent: 0, duration: m * 0.9, ease: "expo.in" }, i * 0.02);
-        tl.to(b, { xPercent: i % 2 ? -100 : 100, duration: m * 0.9, ease: "expo.out" }, m + i * 0.02);
+        const b = el(`<div class="abs" style="left:0;right:0;top:${(i * 100) / n}%;height:${100 / n + 0.2}%;background:${c};${i % 2 ? "filter:brightness(0.88);" : ""}"></div>`); root.appendChild(b);
+        const dl = i * m * 0.04;  // all bars closed before the middle of the clip
+        tl.fromTo(b, { xPercent: i % 2 ? 100 : -100 }, { xPercent: 0, duration: m * 0.6, ease: "expo.in" }, dl);
+        tl.to(b, { xPercent: i % 2 ? -100 : 100, duration: m * 0.6, ease: "expo.out" }, m + dl);
       }
-    } else if (st === "blur") {
-      const f = el(`<div class="abs" style="inset:0;backdrop-filter:blur(0px);-webkit-backdrop-filter:blur(0px)"></div>`); root.appendChild(f);
-      tl.fromTo(f, { backdropFilter: "blur(0px)" }, { backdropFilter: `blur(${30 * s}px)`, duration: m, ease: "power2.in" }, 0);
-      tl.to(f, { backdropFilter: "blur(0px)", duration: m, ease: "power2.out" }, m);
+    } else if (st === "blur") {  // an overlay clip can't blur the video under it: soft glow bloom instead
+      const f = el(`<div class="abs" style="inset:-20%;background:radial-gradient(circle at 50% 50%,${P.color || "#ffffff"} 0%,${rgba(P.color || "#ffffff", 0.85)} 45%,${rgba(P.color || "#ffffff", 0)} 75%)"></div>`); root.appendChild(f);
+      tl.fromTo(f, { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1.6, duration: m, ease: "power2.in" }, 0);
+      tl.to(f, { opacity: 0, scale: 2.2, duration: m, ease: "power2.out" }, m);
     } else {  // wipe: a color panel sweeps over the cut and off the other side
       const f = el(`<div class="abs" style="inset:0;background:${c}"></div>`); root.appendChild(f);
       const a = dir === "up" ? "yPercent" : "xPercent", sg = dir === "right" || dir === "down" ? -1 : 1;
