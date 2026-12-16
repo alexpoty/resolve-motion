@@ -167,15 +167,19 @@ def delete(work_dir: str, name: str) -> bool:
 def rename(work_dir: str, old: str, new: str) -> dict:
     if not _SAFE.match(new):
         raise ValueError("Client name: letters, digits, space, - and _ only")
-    if new in list_brands(work_dir) and new != old:
+    if new.lower() in {b.lower() for b in list_brands(work_dir)} and new.lower() != old.lower():
         raise ValueError(f"A client called '{new}' already exists")
     kit = load(work_dir, old)
     kit["name"] = new
-    with open(os.path.join(_dir(work_dir), f"{new}.json"), "w", encoding="utf-8") as fh:
-        json.dump(kit, fh, ensure_ascii=False, indent=2)
     was_active = active_name(work_dir) == old
-    if is_saved(work_dir, old) and new != old:
-        os.remove(os.path.join(_dir(work_dir), f"{old}.json"))
+    old_path = os.path.join(_dir(work_dir), f"{old}.json")
+    new_path = os.path.join(_dir(work_dir), f"{new}.json")
+    tmp = new_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(kit, fh, ensure_ascii=False, indent=2)
+    if os.path.exists(old_path) and new != old:  # remove first: on macOS "anna" and "Anna" are the same file
+        os.remove(old_path)
+    os.replace(tmp, new_path)
     if was_active:
         activate(work_dir, new)
     return kit
