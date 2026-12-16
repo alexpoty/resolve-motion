@@ -123,7 +123,10 @@ def image_colors(paths: list, n: int = 8) -> list:
 
 
 def from_instagram(handle: str) -> dict:
-    h = handle.strip().rstrip("/").split("/")[-1].lstrip("@")
+    # accepts @name, name, or a profile link (instagram.com/name/?igsh=...)
+    h = handle.strip().split("?")[0].split("#")[0].rstrip("/")
+    m = re.search(r"instagram\.com/([^/]+)", h)
+    h = (m.group(1) if m else h.split("/")[-1]).lstrip("@")
     url = f"https://www.instagram.com/{h}/"
     out = {"instagram": url, "colors": [], "notes": []}
     tmp = tempfile.mkdtemp(prefix="amg_ig_")
