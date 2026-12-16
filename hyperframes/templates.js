@@ -14,6 +14,9 @@
   const norm = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
   const tl = gsap.timeline({ paused: true });
+  // word masks (.m) clip only for the masked "rise" entrance; otherwise let text halos breathe
+  { const enterKind = (P.look === "reel" ? ((P.reel || {}).theme || {}).enter : null) || (P.look === "trend" ? "pop" : "rise");
+    if (enterKind !== "rise") { const st = document.createElement("style"); st.textContent = ".m{overflow:visible}"; document.head.appendChild(st); } }
   const posY = (y) => `top:${((1 - y) * 100).toFixed(3)}%;transform:translateY(-50%);`;
 
   // ---------------------------------------------------------------- theme
@@ -224,13 +227,13 @@
 
   // ------------------------------------------------------------------ Kinetic
   B.Kinetic = () => {
-    const size = BASE * 2;
+    const size = Math.max(BASE * 2, 56 * s);
     P.words.forEach((w, i) => {
       const end = w.end ?? (P.words[i + 1]?.start ?? D);
       const ser = AFONT && w.accent;
       const n = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? 0.4)}text-align:center;font-size:${size * (ser ? 1.15 : 1)}px;line-height:1;
         ${ser ? AFONT : `${SANS}letter-spacing:-0.035em;`}
-        color:${w.accent ? ACC : TH.plainColor};text-shadow:${w.accent && TH.glow ? `0 0 ${30 * s}px ${rgba(ACC, TH.glow)},` : ""}${SHADOW};visibility:hidden">${ser ? esc(w.text) : CASE(esc(w.text))}</div>`);
+        color:${w.accent ? ACC : TH.plainColor};text-shadow:${w.accent ? CSHADOW : SHADOW};visibility:hidden">${ser ? esc(w.text) : CASE(esc(w.text))}</div>`);
       root.appendChild(n);
       tl.set(n, { visibility: "visible" }, w.start);
       if (T) tl.fromTo(n, { scale: 1.35, yPercent: -50, filter: `blur(${12 * s}px)`, opacity: 0 },
