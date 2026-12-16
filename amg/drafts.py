@@ -108,7 +108,7 @@ def add(template: str, props: dict, t0: float, t1: float, track, brand, engine: 
     return d
 
 
-def set_look(look: str) -> int:
+def set_look(look: str, reel: dict | None = None) -> int:
     """Switch every draft to a look (clean | trend). Templates HyperFrames has move to HyperFrames."""
     from . import hyperframes_render as hfr
     n = 0
@@ -118,6 +118,8 @@ def set_look(look: str) -> int:
             if d["template"] in hfr.TEMPLATES:
                 d["engine"] = "hyperframes"
                 d["props"]["look"] = look
+                if reel is not None:
+                    d["props"]["reel"] = reel
                 d["rev"] = d.get("rev", 0) + 1
                 d["stale"] = True
                 n += 1

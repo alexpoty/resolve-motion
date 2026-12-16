@@ -496,3 +496,42 @@ def test_drafts_preview_flow():
     finally:
         hfr.render_still, hfr.render_clip, rr.render_still, rr.render_clip = o
         srv._panel_setting = orig
+
+
+def test_reel_layout_subtitles():
+    """Auto y avoids the face and other graphics; copy_reel_style switches drafts; subtitles hide under graphics."""
+    from amg import resolve_bridge as rb, server as srv, drafts, hyperframes_render as hfr, remotion_render as rr
+    rb._resolve = FakeResolve()
+    orig = (srv._panel_setting, srv._set_panel_setting)
+    st = {"preview_first": True, "motion_engine": "hyperframes", "look": "clean"}
+    srv._panel_setting = lambda k, d: st.get(k, d)
+    srv._set_panel_setting = lambda k, v: st.__setitem__(k, v)
+    def fake_still(template, props, kit, w, h, *a):
+        out = a[-1]
+        from PIL import Image; Image.new("RGBA", (w, h), (0, 0, 0, 0)).save(out); return out
+    o = (hfr.render_still, rr.render_still)
+    hfr.render_still = rr.render_still = fake_still
+    try:
+        drafts.clear()
+        srv.set_face_zone(0.75, 0.95)
+        a = srv.eg_caption("hello world", 1, 3)
+        b = srv.eg_stack("top", "bottom", 2, 4)
+        ds = {d["id"]: d for d in drafts.load()}
+        ya, yb = ds[a["draft"]]["props"]["y"], ds[b["draft"]]["props"]["y"]
+        assert ya < 0.75 and abs(ya - yb) > 0.15, (ya, yb)
+        r = srv.copy_reel_style({"textFont": "Montserrat", "box": "pill", "accent": "#00FF88"}, base="clean")
+        assert r["ok"] and st["look"] == "reel"
+        assert all(d["props"]["look"] == "reel" and d["props"]["reel"]["theme"]["box"] == "pill" for d in drafts.load())
+        import json as _j
+        with open(os.path.join(rb.project_paths()["previews"], "words.json"), "w") as fh:
+            _j.dump([{"word": w, "start": i * 0.5, "end": i * 0.5 + 0.4} for i, w in enumerate("one two three four five six seven".split())], fh)
+        sub = srv.eg_subtitles()
+        d = next(x for x in drafts.load() if x["template"] == "Subtitles")
+        assert len(d["props"]["chunks"]) >= 2 and d["props"]["look"] == "reel"
+        assert d["props"]["hide"], d["props"]
+        k = hfr.apply_look({"fonts": {"sans": {"family": "X"}}}, "reel", {"base": "clean", "theme": {"textFont": "Montserrat"}})
+        assert k["fonts"]["sans"]["family"] == "Montserrat"
+    finally:
+        hfr.render_still, rr.render_still = o
+        srv._panel_setting, srv._set_panel_setting = orig
+        drafts.clear()

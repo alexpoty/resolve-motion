@@ -225,6 +225,12 @@ def transcribe_words(path: str | None = None, language: str | None = None, model
         src = rb.render_timeline_audio()
     w = transcribe.words(src, language, model)
     res = {"count": len(w), "words": w}
+    if not path:  # timeline times: keep them for eg_subtitles
+        try:
+            with open(os.path.join(rb.project_paths()["previews"], "words.json"), "w", encoding="utf-8") as fh:
+                json.dump(w, fh, ensure_ascii=False)
+        except Exception:
+            pass
     if len(w) < 3:
         res["speech_found"] = False
         res["note"] = ("No real speech on the timeline (empty/silent audio or noise). Tell the user this "
@@ -358,6 +364,22 @@ def _pick_engine(template: str, renderer: str) -> str:
 _RENDERER = threading.local()
 
 
+def _set_panel_setting(key: str, value) -> None:
+    p = os.path.join(rb.WORK_DIR, "panel_settings.json")
+    try:
+        with open(p, encoding="utf-8") as fh:
+            st = json.load(fh)
+    except Exception:
+        st = {}
+    st[key] = value
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(st, fh, ensure_ascii=False, indent=1)
+    try:
+        os.chmod(p, 0o600)
+    except Exception:
+        pass
+
+
 def _panel_setting(key: str, default):
     try:
         with open(os.path.join(rb.WORK_DIR, "panel_settings.json"), encoding="utf-8") as fh:
@@ -387,6 +409,146 @@ def render_and_place(template: str, props: dict, t0: float, t1: float, track: in
     s, e = rb.item_times(it)
     return {"ok": True, "renderer": engine, "template": template, "file": out, "track": track,
             "start_sec": round(s, 3), "end_sec": round(e, 3)}
+
+
+TEXT_TEMPLATES = {"Caption", "Headline", "Stack", "Kinetic", "List", "BigWord", "ImageCard", "LowerThird", "Counter"}
+
+
+def _reel_file() -> str:
+    return os.path.join(rb.project_paths()["previews"], "reel_style.json")
+
+
+def _reel_spec() -> dict | None:
+    try:
+        with open(_reel_file(), encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def _client_selected() -> bool:
+    name = bk.load(rb.WORK_DIR).get("name")
+    return name not in (bk.DEFAULT["name"], *bk.PRESETS)
+
+
+def _with_look(props: dict) -> dict:
+    """look: explicit prop > this project's copied reel style > panel setting (clean | trend)."""
+    look = props.get("look")
+    spec = _reel_spec()
+    if not look:
+        look = _panel_setting("look", "clean")
+    if look == "reel" and not spec:
+        look = "clean"
+    out = {**props, "look": look}
+    if look == "reel" and spec:
+        theme = dict(spec.get("theme") or {})
+        if _client_selected():  # client card decides colors + fonts
+            for k in ("accent", "onAccent", "textFont", "accentFont"):
+                theme.pop(k, None)
+        out["reel"] = {"base": spec.get("base", "trend"), "theme": theme}
+    return out
+
+
+@mcp.tool()
+@_safe
+def copy_reel_style(theme: dict, base: str = "trend", reference_id: str | None = None, notes: str = "") -> dict:
+    """Copy the look of a reference reel for THIS video (stored with the project, not as a client).
+    Study the reel's frame sheet (and reference_frames for its animations) first. base: clean | trend
+    (closest preset). theme keys (all optional): textFont (Google font family), textWeight (100-900),
+    caps (bool), tracking (em, e.g. -0.02), plainColor (text without box), box (none|card|pill),
+    boxColor, boxOpacity (0-1), boxTextColor, radius (px), border (px), borderColor, shadow (0-1),
+    glow (0-1), highlight (box|underline|color), accentFont (font for highlighted words, e.g.
+    'Instrument Serif'), accentItalic, accent (hex), onAccent, enter (rise|pop|blur|slide|scale|
+    typewriter|fade), speed (1 = normal, 1.5 = snappier), stagger (sec between words), image
+    (sticker|card|round|none), imageTilt (deg), stickerTilt (deg), sizeScale (text size, 1 = normal),
+    outro (fade|blur|cut), align (center|left). If the user picked a client, the client's colors and
+    fonts win automatically; with no client the reel's colors and fonts are used."""
+    spec = {"base": "trend" if base == "trend" else "clean", "theme": theme or {}, "reference_id": reference_id,
+            "notes": notes, "active": True}
+    with open(_reel_file(), "w", encoding="utf-8") as fh:
+        json.dump(spec, fh, ensure_ascii=False, indent=1)
+    _set_panel_setting("look", "reel")
+    n = drafts.set_look("reel", reel={"base": spec["base"], "theme": spec["theme"]})
+    return {"ok": True, "saved": _reel_file(), "drafts_updated": n,
+            "client_colors_fonts": _client_selected()}
+
+
+@mcp.tool()
+@_safe
+def reference_frames(reference_id: str, start_sec: float, end_sec: float, n: int = 8) -> dict:
+    """Zoom into a reference video: a contact sheet of n frames between start_sec and end_sec
+    (to study how text/images animate in, how fast, where they sit). Returns the image path."""
+    from . import references as refs_lib
+    from .audio import ffmpeg_exe
+    import subprocess
+    r = refs_lib.get(reference_id)
+    if not r or not r.get("file"):
+        raise rb.ResolveError("Reference not found or not a video")
+    n = max(2, min(16, int(n)))
+    dur = max(0.1, end_sec - start_sec)
+    out = os.path.join(os.path.dirname(r["file"]), f"{reference_id}_{start_sec:.1f}-{end_sec:.1f}.jpg")
+    cols = 4
+    subprocess.run([ffmpeg_exe(), "-v", "error", "-y", "-ss", f"{start_sec:.3f}", "-t", f"{dur:.3f}", "-i", r["file"],
+                    "-vf", f"fps={n / dur:.4f},scale=300:-2,tile={cols}x{(n + cols - 1) // cols}:padding=4:color=white",
+                    "-frames:v", "1", "-q:v", "4", out], check=True, timeout=120)
+    return {"image": out, "frames": n, "every_sec": round(dur / n, 3)}
+
+
+@mcp.tool()
+@_safe
+def eg_subtitles(start_sec: float | None = None, end_sec: float | None = None, words: list[dict] | None = None,
+                 max_words: int = 3, y: float | None = None, highlight: list[str] | None = None,
+                 boxed: bool | None = None, renderer: str = "auto", brand: str | None = None,
+                 track: int | None = None) -> dict:
+    """Subtitles for the whole video (or a range) in the current look (copied reel style when there
+    is one), laid out WITH the other graphics: they sit under the face and step aside while another
+    graphic covers their spot. Call it LAST, after the other graphics. words: timeline-time words
+    (default: the last transcribe_words of the timeline). highlight: words to accent."""
+    if words is None:
+        try:
+            with open(os.path.join(rb.project_paths()["previews"], "words.json"), encoding="utf-8") as fh:
+                words = json.load(fh)
+        except Exception:
+            raise rb.ResolveError("Run transcribe_words on the timeline first (or pass words).")
+    ws = [w for w in words if (start_sec is None or w["end"] > start_sec) and (end_sec is None or w["start"] < end_sec)]
+    if not ws:
+        raise rb.ResolveError("No words in that range")
+    t0 = start_sec if start_sec is not None else max(0.0, ws[0]["start"] - 0.05)
+    t1 = end_sec if end_sec is not None else ws[-1]["end"] + 0.3
+    chunks, cur = [], []
+    for w in ws:
+        cur.append(w)
+        txt = str(w.get("word", w.get("text", ""))).strip()
+        if len(cur) >= max_words or txt.endswith((".", "?", "!", ",", ":")):
+            chunks.append(cur); cur = []
+    if cur:
+        chunks.append(cur)
+    hl = {h.lower() for h in (highlight or [])}
+    rel = []
+    for i, c in enumerate(chunks):
+        text = " ".join(str(w.get("word", w.get("text", ""))).strip() for w in c)
+        a = c[0]["start"] - t0
+        b = (chunks[i + 1][0]["start"] - t0) if i + 1 < len(chunks) else c[-1]["end"] - t0 + 0.25
+        b = min(b, c[-1]["end"] - t0 + 0.6)
+        rel.append({"text": text, "start": round(a, 3), "end": round(max(a + 0.2, b), 3),
+                    "highlight": [w for w in text.split() if w.lower().strip(".,!?:") in hl]})
+    w_, h_ = rb.resolution()
+    paths = rb.project_paths()
+    if y is None:
+        fb, _ = layout.face_zone(paths)
+        y = round(max(layout.SAFE_BOTTOM + 0.05, min(0.36, fb - 0.09)), 3)
+    band = (y - 0.05, y + 0.05)
+    hide = []
+    for d in drafts.load():
+        if d["template"] in TEXT_TEMPLATES and d["props"].get("y") is not None:
+            hh = layout.height(d["template"], d["props"], w_ / h_)
+            lo, hi = d["props"]["y"] - hh / 2, d["props"]["y"] + hh / 2
+            if lo < band[1] and hi > band[0] and d["t1"] > t0 and d["t0"] < t1:
+                hide.append([round(d["t0"] - t0, 3), round(d["t1"] - t0, 3)])
+    props = {"chunks": rel, "y": y, "hide": hide}
+    if boxed is not None:
+        props["boxed"] = boxed
+    return _remotion_overlay("Subtitles", props, t0, t1, track, brand, renderer)
 
 
 def _auto_place(template: str, props: dict, t0: float, t1: float) -> dict:
@@ -425,7 +587,7 @@ def _remotion_overlay(template: str, props: dict, t0: float, t1: float, track: i
     if props.get("y") is None:
         props = _auto_place(template, props, t0, t1)
     if eng == "hyperframes":
-        props = {**props, "look": props.get("look") or _panel_setting("look", "clean")}
+        props = _with_look(props)
     if _panel_setting("preview_first", True) and not getattr(_RENDERER, "final", False):
         d = drafts.add(template, props, t0, t1, track, brand, eng, _kit(brand))
         return {"ok": True, "draft": d["id"], "template": template, "start_sec": d["t0"], "end_sec": d["t1"],

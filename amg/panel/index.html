@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Resolve Motion v0.0.5</title>
+<title>Resolve Motion v0.0.6</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
@@ -163,7 +163,7 @@
 <body>
 <header>
   <div class="top">
-    <span class="dot" id="dot"></span><span class="logo">Resolve Motion <small style="opacity:.5;font-weight:400">v0.0.5</small></span>
+    <span class="dot" id="dot"></span><span class="logo">Resolve Motion <small style="opacity:.5;font-weight:400">v0.0.6</small></span>
     <span id="where">connecting…</span>
     <button class="icon" id="newchat" title="New chat">↺</button>
   </div>
@@ -217,7 +217,7 @@
         <button class="play" id="pplay" title="Play / pause (Space)">▶</button>
         <span class="t" id="ptime">0:00.0 / 0:00.0</span>
         <button class="btn" id="pproxy" title="Save the timeline as a small video for this preview">Refresh video</button>
-        <div class="chips" id="lookchips" title="Graphics style for all graphics"><button class="chip" data-v="clean">Clean</button><button class="chip" data-v="trend">Trend</button></div>
+        <div class="chips" id="lookchips" title="Graphics style for all graphics"><button class="chip" data-v="clean">Clean</button><button class="chip" data-v="trend">Trend</button><button class="chip" data-v="reel" title="Style copied from the reference reel">Reel</button></div>
         <button class="btn primary" id="prender">Render all</button>
       </div>
       <div id="stagewrap"><div id="pstage"><div class="bgfill" id="pbg">No timeline video yet.<br>Press “Refresh video” to load it (renders a small copy once).</div></div></div>
@@ -295,7 +295,7 @@
       <h3>Preview</h3>
       <label class="toggle"><input type="checkbox" id="preview_first"> Preview before render: graphics appear as drafts you can edit, then “Render all”</label>
       <h3>Graphics style</h3>
-      <div class="chips" id="setlookchips"><button class="chip" data-v="clean">Clean · calm white cards</button><button class="chip" data-v="trend">Trend · bold, glow, stickers</button></div>
+      <div class="chips" id="setlookchips"><button class="chip" data-v="clean">Clean · calm white cards</button><button class="chip" data-v="trend">Trend · bold, glow, stickers</button><button class="chip" data-v="reel">Reel · copied from a reference</button></div>
       <input id="look" type="hidden">
       <h3>Animation engine</h3>
       <div class="chips" id="enginechips"><button class="chip" data-v="hyperframes">HyperFrames · smoother</button><button class="chip" data-v="remotion">Remotion</button></div>
@@ -782,7 +782,11 @@ $("#brandLinks").onclick = async () => {
 const FIELDS = ["model_subscription", "model_api", "effort", "api_key", "image_dirs", "motion_engine", "save_dir", "look"];
 chipGroup("#enginechips", v => $("#motion_engine").value = v);
 chipGroup("#setlookchips", v => $("#look").value = v);
-chipGroup("#lookchips", async v => { await post("/api/drafts_look", { look: v }); pickChip("#setlookchips", v); $("#look").value = v; loadDrafts(); });
+chipGroup("#lookchips", async v => {
+  const r = await post("/api/drafts_look", { look: v });
+  if (r.error) { $("#phint").textContent = r.error; return pickChip("#lookchips", $("#look").value || "clean"); }
+  pickChip("#setlookchips", v); $("#look").value = v; loadDrafts();
+});
 async function loadSettings() {
   const s = await refresh(); if (!s) return;
   const st = s.settings;

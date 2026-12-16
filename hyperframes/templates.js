@@ -1,169 +1,226 @@
 // ResolveMotion HyperFrames templates (GSAP). Props come in window.P, brand kit in window.K.
-// Two looks (P.look, set per graphic or from the panel setting "look"):
+// A THEME decides the look of every template. Presets (P.look):
 //   clean - calm editorial: white cards, dark text, one accent, soft shadows, gentle fade-ups.
-//   trend - creator style: heavy sans + italic serif accents, glow, sticker boxes, punchy blur-pops.
-// Each builder fills #stage and adds tweens to the master timeline `tl`. No overshoot easing.
+//   trend - creator style: heavy caps + italic serif accents, glow, sticker boxes, blur-pops.
+//   reel  - copied from a reference reel: P.reel.theme (saved per project) over the trend/clean base.
+// No overshoot easing anywhere.
 (function () {
   const P = window.P, K = window.K, W = P.width, H = P.height, D = P.duration;
-  const LOOK = P.look === "trend" ? "trend" : "clean";
-  const T = LOOK === "trend";
   const s = Math.min(W, H) / 1080;
   const root = document.getElementById("stage");
-  const ACC = P.accent || K.colors.accent;
-  const SANS = `font-family:'${K.fonts.sans.family}','Inter',system-ui,-apple-system,sans-serif;`;
-  const SERIF = `font-family:'${(K.fonts.display || {}).family || "Instrument Serif"}','Instrument Serif',Georgia,serif;font-style:italic;font-weight:400;`;
-  const rgba = (hex, a) => { const h = String(hex).replace("#", ""); const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
+  const rgba = (hex, a) => { const h = String(hex).replace("#", ""); const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h.slice(0, 6), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
   const lum = (hex) => { const n = parseInt(String(hex).replace("#", "").slice(0, 6), 16); return (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; };
-  const onAcc = lum(ACC) > 0.6 ? "#111114" : "#ffffff";
-  const cased = (t) => K.text.case === "upper" ? t.toUpperCase() : K.text.case === "lower" ? t.toLowerCase() : t;
   const el = (html) => { const d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstChild; };
   const norm = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
   const tl = gsap.timeline({ paused: true });
   const posY = (y) => `top:${((1 - y) * 100).toFixed(3)}%;transform:translateY(-50%);`;
-  const BASE = (P.sizePx || K.text.size_px || 64) * s;
-  const SHADOW = T ? `0 ${4 * s}px ${18 * s}px rgba(0,0,0,.55),0 0 ${2 * s}px rgba(0,0,0,.6)` : `0 ${2 * s}px ${12 * s}px rgba(0,0,0,.35)`;
 
-  // text -> masked word spans; highlighted words get class hl
+  // ---------------------------------------------------------------- theme
+  const PRESET = {
+    clean: { textFont: K.fonts.sans.family, textWeight: 650, caps: false, tracking: -0.015,
+      plainColor: "#ffffff", box: "card", boxColor: "#ffffff", boxOpacity: 0.97, radius: 26, border: 0, borderColor: "#ffffff",
+      shadow: 0.22, glow: 0, highlight: "underline", accentFont: null, accentItalic: false, enter: "rise", speed: 1,
+      stagger: 0.045, image: "card", imageTilt: 0, stickerTilt: 0, sizeScale: 1, outro: "fade", align: "center" },
+    trend: { textFont: K.fonts.sans.family, textWeight: 900, caps: true, tracking: -0.03,
+      plainColor: "#ffffff", box: "none", boxColor: "#0e0e12", boxOpacity: 0.8, radius: 20, border: 1.5, borderColor: "rgba(255,255,255,.14)",
+      shadow: 0.45, glow: 0.5, highlight: "box", accentFont: (K.fonts.display || {}).family || "Instrument Serif", accentItalic: true,
+      enter: "pop", speed: 1, stagger: 0.07, image: "sticker", imageTilt: -4, stickerTilt: -2, sizeScale: 1.15, outro: "blur", align: "center" },
+  };
+  const R = P.look === "reel" ? (P.reel || {}) : {};
+  const base = P.look === "trend" || R.base === "trend" ? "trend" : "clean";
+  const TH = Object.assign({}, PRESET[base], R.theme || {});
+  const ACC = TH.accent || P.accent || K.colors.accent;
+  const onAcc = TH.onAccent || (lum(ACC) > 0.6 ? "#111114" : "#ffffff");
+  const T = TH.enter === "pop" || TH.enter === "blur" || TH.enter === "scale";
+  const SANS = `font-family:'${TH.textFont}','Inter',system-ui,-apple-system,sans-serif;font-weight:${TH.textWeight};`;
+  const AFONT = TH.accentFont ? `font-family:'${TH.accentFont}','Instrument Serif',Georgia,serif;font-weight:400;${TH.accentItalic ? "font-style:italic;" : ""}` : "";
+  const CASE = (t) => TH.caps ? t.toUpperCase() : (K.text.case === "upper" ? t.toUpperCase() : K.text.case === "lower" ? t.toLowerCase() : t);
+  const BASE = (P.sizePx || K.text.size_px || 64) * s * (TH.sizeScale || 1);
+  const SHADOW = `0 ${4 * s}px ${18 * s}px rgba(0,0,0,${0.3 + TH.shadow * 0.5}),0 0 ${2 * s}px rgba(0,0,0,.5)`;
+  const SP = (d) => d / (TH.speed || 1);
+  const boxText = TH.boxTextColor || (lum(TH.boxColor) > 0.6 ? "#16161a" : "#ffffff");
+  const boxCss = (rad) => `background:${rgba(TH.boxColor, TH.boxOpacity)};border-radius:${rad}px;color:${boxText};
+    box-shadow:0 ${16 * s}px ${44 * s}px rgba(0,0,0,${TH.shadow})${TH.border ? `,inset 0 0 0 ${TH.border * s}px ${TH.borderColor}` : ""}${TH.glow ? `,0 0 ${40 * s}px ${rgba(ACC, TH.glow * 0.6)}` : ""};`;
+  const align = TH.align === "left" ? "flex-start" : "center";
+  const leftPad = TH.align === "left" ? `padding-left:${W * K.layout.safe_x}px;` : "";
+
   function words(text, hlList) {
     const hl = new Set((hlList || []).map(norm));
-    return cased(esc(text)).split(/\s+/).filter(Boolean).map((w) => {
+    return CASE(esc(text)).split(/\s+/).filter(Boolean).map((w) => {
       const on = hl.has(norm(w));
       return `<span class="m"><span class="w${on ? " hl" : ""}"><i class="mk"></i><b>${w}</b></span></span>`;
     }).join(" ");
   }
-  const outro = (target) => tl.to(target, T ? { scale: 0.96, opacity: 0, filter: `blur(${8 * s}px)`, duration: 0.3, ease: "power2.in" }
-    : { y: -14 * s, opacity: 0, duration: 0.35, ease: "power2.in" }, Math.max(0.5, D - 0.36));
-  // word entrance: clean = soft rise, trend = blur pop
-  function enter(sel, at, each = 0.05) {
+  const outro = (target) => tl.to(target, TH.outro === "blur" ? { scale: 0.96, opacity: 0, filter: `blur(${8 * s}px)`, duration: 0.3, ease: "power2.in" }
+    : TH.outro === "cut" ? { opacity: 0, duration: 0.04 } : { y: -14 * s, opacity: 0, duration: 0.35, ease: "power2.in" }, Math.max(0.5, D - 0.36));
+
+  // word entrance by theme
+  function enter(sel, at, each) {
     if (!sel.length) return;
-    if (T) tl.fromTo(sel, { yPercent: 40, scale: 1.18, opacity: 0, filter: `blur(${10 * s}px)` },
-      { yPercent: 0, scale: 1, opacity: 1, filter: "blur(0px)", duration: 0.5, ease: "expo.out", stagger: each }, at);
-    else tl.from(sel, { yPercent: 110, duration: 0.8, ease: "expo.out", stagger: each }, at);
+    each = SP(each ?? TH.stagger);
+    const e = TH.enter;
+    if (e === "pop") tl.fromTo(sel, { yPercent: 40, scale: 1.18, opacity: 0, filter: `blur(${10 * s}px)` },
+      { yPercent: 0, scale: 1, opacity: 1, filter: "blur(0px)", duration: SP(0.5), ease: "expo.out", stagger: each }, at);
+    else if (e === "blur") tl.fromTo(sel, { opacity: 0, filter: `blur(${14 * s}px)` }, { opacity: 1, filter: "blur(0px)", duration: SP(0.6), ease: "power2.out", stagger: each }, at);
+    else if (e === "slide") tl.fromTo(sel, { xPercent: -40, opacity: 0 }, { xPercent: 0, opacity: 1, duration: SP(0.55), ease: "expo.out", stagger: each }, at);
+    else if (e === "scale") tl.fromTo(sel, { scale: 0.3, opacity: 0 }, { scale: 1, opacity: 1, duration: SP(0.45), ease: "expo.out", stagger: each }, at);
+    else if (e === "typewriter") tl.fromTo(sel, { opacity: 0 }, { opacity: 1, duration: 0.01, stagger: SP(Math.max(each, 0.08)) }, at);
+    else if (e === "fade") tl.fromTo(sel, { opacity: 0 }, { opacity: 1, duration: SP(0.5), ease: "power1.out", stagger: each }, at);
+    else tl.from(sel, { yPercent: 110, duration: SP(0.8), ease: "expo.out", stagger: each }, at);
   }
-  // highlighted words: clean = accent color + underline draw; trend = sticker box slam in serif italic
+  // highlighted words: box (sticker) | underline | color
   function highlight(scope, at) {
     scope.querySelectorAll(".hl").forEach((h, i) => {
       const mk = h.querySelector(".mk"), b = h.querySelector("b"), t = at + i * 0.14;
-      if (T) {
+      if (AFONT && TH.highlight !== "underline") b.setAttribute("style", `${AFONT}font-size:1.12em;letter-spacing:-0.01em`);
+      if (TH.highlight === "box") {
         h.classList.add("hlT");
-        b.setAttribute("style", `${SERIF}color:${onAcc};font-size:1.12em;letter-spacing:-0.01em`);
-        mk.style.cssText += `background:${ACC};border-radius:${10 * s}px;transform:rotate(-2deg) scale(0);box-shadow:0 0 ${36 * s}px ${rgba(ACC, 0.55)}`;
-        tl.fromTo(mk, { scale: 0, rotate: -8 }, { scale: 1, rotate: -2, duration: 0.45, ease: "expo.out" }, t);
-      } else {
+        b.style.color = onAcc;
+        mk.style.cssText += `background:${ACC};border-radius:${10 * s}px;${TH.glow ? `box-shadow:0 0 ${36 * s}px ${rgba(ACC, TH.glow)}` : ""}`;
+        tl.fromTo(mk, { scale: 0, rotate: TH.stickerTilt - 6 }, { scale: 1, rotate: TH.stickerTilt, duration: SP(0.45), ease: "expo.out" }, t);
+      } else if (TH.highlight === "underline") {
         h.style.padding = "0";
         mk.style.cssText += `top:auto;bottom:0.04em;height:0.09em;border-radius:99px;background:${ACC};transform-origin:left center`;
-        tl.fromTo(mk, { scaleX: 0 }, { scaleX: 1, duration: 0.6, ease: "power3.inOut" }, t);
+        tl.fromTo(mk, { scaleX: 0 }, { scaleX: 1, duration: SP(0.6), ease: "power3.inOut" }, t);
         tl.to(b, { color: ACC, duration: 0.4, ease: "power2.out" }, t);
+      } else {
+        h.style.padding = "0";
+        tl.to(b, { color: ACC, textShadow: TH.glow ? `0 0 ${30 * s}px ${rgba(ACC, TH.glow)}` : "none", duration: SP(0.4), ease: "power2.out" }, t);
       }
     });
+  }
+  // container entrance (cards / pills)
+  function boxIn(node, at, rad) {
+    if (T) tl.fromTo(node, { scale: 0.6, opacity: 0 }, { scale: 1, opacity: 1, duration: SP(0.5), ease: "expo.out" }, at);
+    else if (TH.enter === "slide") tl.fromTo(node, { clipPath: `inset(0 100% 0 0 round ${rad}px)` }, { clipPath: `inset(0 0% 0 0 round ${rad}px)`, duration: SP(0.6), ease: "expo.out" }, at);
+    else tl.fromTo(node, { y: 26 * s, scale: 0.97, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: SP(0.6), ease: "power3.out" }, at);
   }
 
   const B = {};
 
   // ------------------------------------------------------------------ Caption
   B.Caption = () => {
-    const size = BASE * (T ? 1.3 : 1.1), multi = P.text.split(/\s+/).length > 5;
-    const plain = P.style === "plain" || (T && P.style !== "pill");
-    const cardBg = T ? "rgba(14,14,18,.78)" : "rgba(255,255,255,.97)";
-    const col = T ? "#ffffff" : "#16161a";
-    const rad = T ? 22 * s : (multi ? 26 * s : 999);
-    const wrap = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? K.layout.caption_y)}display:flex;justify-content:center">
-      <div class="box" style="max-width:${W * (1 - 2 * K.layout.safe_x)}px;${plain ? "" : `padding:${size * 0.32}px ${size * 0.62}px;border-radius:${rad}px;background:${cardBg};
-        box-shadow:0 ${18 * s}px ${50 * s}px rgba(0,0,0,${T ? 0.45 : 0.22})${T ? `,inset 0 0 0 ${1.5 * s}px rgba(255,255,255,.14)` : ""};`}
-        ${SANS}font-weight:${T ? 900 : 650};font-size:${size}px;color:${col};text-align:center;line-height:1.12;letter-spacing:${T ? "-0.03em" : "-0.015em"};
-        ${plain ? `text-shadow:${SHADOW};` : ""}${T ? "text-transform:uppercase;" : ""}">${words(P.text, P.highlight)}</div></div>`);
+    const size = BASE * 1.1, multi = P.text.split(/\s+/).length > 5;
+    const plain = P.style === "plain" || TH.box === "none";
+    const rad = TH.box === "pill" && !multi ? 999 : TH.radius * s;
+    const wrap = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? 0.3)}display:flex;justify-content:${align};${leftPad}">
+      <div class="box" style="max-width:${W * (1 - 2 * K.layout.safe_x)}px;${plain ? `color:${TH.plainColor};text-shadow:${SHADOW};` : `padding:${size * 0.32}px ${size * 0.62}px;${boxCss(rad)}`}
+        ${SANS}font-size:${size}px;text-align:${TH.align === "left" ? "left" : "center"};line-height:1.12;letter-spacing:${TH.tracking}em">${words(P.text, P.highlight)}</div></div>`);
     root.appendChild(wrap);
-    const box = wrap.querySelector(".box");
-    if (!plain) tl.fromTo(box, { y: 26 * s, scale: 0.97, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.6, ease: "power3.out" }, 0);
-    enter(wrap.querySelectorAll(".w"), plain ? 0 : 0.1, T ? 0.07 : 0.045);
+    if (!plain) boxIn(wrap.querySelector(".box"), 0, rad);
+    enter(wrap.querySelectorAll(".w"), plain ? 0 : 0.1);
     highlight(wrap, T ? 0.35 : 0.6);
     outro(wrap);
   };
 
   // ----------------------------------------------------------------- Headline
   B.Headline = () => {
-    const lead = (P.leadSize ? P.leadSize * s : BASE * 0.7);
-    const kw = cased(esc(P.keyword));
-    const key = Math.min(lead * (P.keyScale || (T ? 4.6 : 3.4)), (W * 0.88) / Math.max(1, kw.length * (T ? 0.46 : 0.58)));
-    const keyStyle = T
-      ? `${SERIF}background:linear-gradient(180deg,#ffffff 10%,${ACC} 95%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 ${28 * s}px ${rgba(ACC, 0.5)})`
-      : `${SANS}font-weight:800;color:${P.keyColor || ACC};letter-spacing:-0.035em`;
+    const lead = (P.leadSize ? P.leadSize * s : BASE * 0.62);
+    const serifKey = !!AFONT;
+    const kw = serifKey ? esc(P.keyword) : CASE(esc(P.keyword));
+    const key = Math.min(lead * (P.keyScale || (serifKey ? 4.6 : 3.4)), (W * 0.88) / Math.max(1, kw.length * (serifKey ? 0.46 : 0.58)));
+    const keyStyle = serifKey
+      ? `${AFONT}background:linear-gradient(180deg,#ffffff 10%,${ACC} 95%);-webkit-background-clip:text;background-clip:text;color:transparent;${TH.glow ? `filter:drop-shadow(0 0 ${28 * s}px ${rgba(ACC, TH.glow)})` : ""}`
+      : `${SANS}font-weight:800;color:${P.keyColor || ACC};letter-spacing:-0.035em;text-shadow:${SHADOW}`;
     const wrap = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? 0.78)}text-align:center">
-      <div class="lead" style="${SANS}font-weight:${T ? 800 : 500};font-size:${lead}px;color:#fff;text-shadow:${SHADOW};
-        ${T ? "text-transform:uppercase;letter-spacing:0.06em" : "letter-spacing:-0.01em"}">${words(P.lead)}</div>
+      <div class="lead" style="${SANS}font-size:${lead}px;color:${TH.plainColor};text-shadow:${SHADOW};
+        ${TH.caps ? "letter-spacing:0.06em" : "letter-spacing:-0.01em"}">${words(P.lead)}</div>
       <div class="m" style="font-size:${key}px;line-height:1.05;padding:0 0.08em 0.12em"><span class="kw" style="display:inline-block;${keyStyle}">${kw}</span></div></div>`);
     root.appendChild(wrap);
     enter(wrap.querySelectorAll(".lead .w"), 0, 0.05);
     const at = P.keywordSec ?? 0.5, k = wrap.querySelector(".kw");
-    if (T) tl.fromTo(k, { yPercent: 60, scale: 1.25, opacity: 0, filter: `blur(${16 * s}px) drop-shadow(0 0 0 transparent)` },
-      { yPercent: 0, scale: 1, opacity: 1, filter: `blur(0px) drop-shadow(0 0 ${28 * s}px ${rgba(ACC, 0.5)})`, duration: 0.7, ease: "expo.out" }, at);
-    else tl.from(k, { yPercent: 105, duration: 1.0, ease: "expo.out" }, at);
+    if (T) tl.fromTo(k, { yPercent: 60, scale: 1.25, opacity: 0 }, { yPercent: 0, scale: 1, opacity: 1, duration: SP(0.7), ease: "expo.out" }, at);
+    else tl.from(k, { yPercent: 105, duration: SP(1.0), ease: "expo.out" }, at);
     outro(wrap);
   };
 
   // -------------------------------------------------------------------- Stack
   B.Stack = () => {
-    const size = BASE * (T ? 1.15 : 1.0);
-    const pillCss = T
-      ? `background:linear-gradient(100deg,${ACC},${rgba(ACC, 0.82)});color:${onAcc};border-radius:${16 * s}px;transform:rotate(-2deg);box-shadow:0 0 ${44 * s}px ${rgba(ACC, 0.5)},0 ${14 * s}px ${30 * s}px rgba(0,0,0,.35)`
-      : `background:#fff;color:#16161a;border-radius:999px;box-shadow:0 ${16 * s}px ${44 * s}px rgba(0,0,0,.25)`;
-    const wrap = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? 0.42)}display:flex;flex-direction:column;align-items:center;gap:${size * 0.3}px;${SANS}">
-      <div class="top" style="font-weight:${T ? 900 : 600};font-size:${size * (T ? 1 : 0.6)}px;color:#fff;text-shadow:${SHADOW};text-transform:uppercase;letter-spacing:${T ? "-0.02em" : "0.14em"}">${words(P.top)}</div>
-      <div class="pill" style="position:relative;overflow:hidden;font-weight:${T ? 900 : 700};font-size:${size}px;padding:${size * 0.2}px ${size * 0.6}px;${pillCss};${T ? "text-transform:uppercase;letter-spacing:-0.02em" : "letter-spacing:-0.02em"}">
-        ${words(P.bottom)}${T ? `<i class="shine"></i>` : ""}</div></div>`);
+    const size = BASE;
+    const pillLight = TH.box === "card" || TH.box === "pill";
+    const pillCss = !pillLight
+      ? `background:linear-gradient(100deg,${ACC},${rgba(ACC, 0.82)});color:${onAcc};border-radius:${16 * s}px;transform:rotate(${TH.stickerTilt}deg);box-shadow:${TH.glow ? `0 0 ${44 * s}px ${rgba(ACC, TH.glow)},` : ""}0 ${14 * s}px ${30 * s}px rgba(0,0,0,.35)`
+      : boxCss(999);
+    const wrap = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? 0.42)}display:flex;flex-direction:column;align-items:${align};${leftPad}gap:${size * 0.3}px;${SANS}">
+      <div class="top" style="font-size:${size * (TH.caps ? 1 : 0.6)}px;color:${TH.plainColor};text-shadow:${SHADOW};text-transform:uppercase;letter-spacing:${TH.caps ? "-0.02em" : "0.14em"}">${words(P.top)}</div>
+      <div class="pill" style="position:relative;overflow:hidden;font-size:${size}px;padding:${size * 0.2}px ${size * 0.6}px;${pillCss};letter-spacing:-0.02em">
+        ${words(P.bottom)}${TH.glow && !pillLight ? `<i class="shine"></i>` : ""}</div></div>`);
     root.appendChild(wrap);
     enter(wrap.querySelectorAll(".top .w"), 0, 0.06);
     const g = P.gapSec ?? 0.3, pill = wrap.querySelector(".pill");
-    if (T) {
-      tl.fromTo(pill, { scale: 0.4, rotate: -10, opacity: 0 }, { scale: 1, rotate: -2, opacity: 1, duration: 0.5, ease: "expo.out" }, g);
+    if (!pillLight) {
+      tl.fromTo(pill, { scale: 0.4, rotate: TH.stickerTilt - 8, opacity: 0 }, { scale: 1, rotate: TH.stickerTilt, opacity: 1, duration: SP(0.5), ease: "expo.out" }, g);
       const sh = pill.querySelector(".shine");
-      tl.fromTo(sh, { xPercent: -160 }, { xPercent: 260, duration: 0.9, ease: "power2.inOut" }, g + 0.35);
-    } else tl.fromTo(pill, { clipPath: "inset(0 50% 0 50% round 999px)" }, { clipPath: "inset(0 0% 0 0% round 999px)", duration: 0.75, ease: "expo.out" }, g);
+      if (sh) tl.fromTo(sh, { xPercent: -160 }, { xPercent: 260, duration: 0.9, ease: "power2.inOut" }, g + 0.35);
+    } else tl.fromTo(pill, { clipPath: "inset(0 50% 0 50% round 999px)" }, { clipPath: "inset(0 0% 0 0% round 999px)", duration: SP(0.75), ease: "expo.out" }, g);
     enter(pill.querySelectorAll(".w"), g + 0.08, 0.06);
     outro(wrap);
   };
 
   // ------------------------------------------------------------------ Kinetic
   B.Kinetic = () => {
-    const size = BASE * (T ? 2.4 : 1.9);
+    const size = BASE * 2;
     P.words.forEach((w, i) => {
       const end = w.end ?? (P.words[i + 1]?.start ?? D);
-      const serif = T && w.accent;
-      const n = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? 0.4)}text-align:center;font-size:${size * (serif ? 1.15 : 1)}px;line-height:1;
-        ${serif ? SERIF : `${SANS}font-weight:${T ? 900 : 700};letter-spacing:-0.035em;${T ? "text-transform:uppercase;" : ""}`}
-        color:${w.accent ? ACC : "#fff"};text-shadow:${w.accent && T ? `0 0 ${30 * s}px ${rgba(ACC, 0.6)},` : ""}${SHADOW};visibility:hidden">${cased(esc(w.text))}</div>`);
+      const ser = AFONT && w.accent;
+      const n = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? 0.4)}text-align:center;font-size:${size * (ser ? 1.15 : 1)}px;line-height:1;
+        ${ser ? AFONT : `${SANS}letter-spacing:-0.035em;`}
+        color:${w.accent ? ACC : TH.plainColor};text-shadow:${w.accent && TH.glow ? `0 0 ${30 * s}px ${rgba(ACC, TH.glow)},` : ""}${SHADOW};visibility:hidden">${ser ? esc(w.text) : CASE(esc(w.text))}</div>`);
       root.appendChild(n);
       tl.set(n, { visibility: "visible" }, w.start);
       if (T) tl.fromTo(n, { scale: 1.35, yPercent: -50, filter: `blur(${12 * s}px)`, opacity: 0 },
-        { scale: 1, yPercent: -50, filter: "blur(0px)", opacity: 1, duration: 0.26, ease: "expo.out" }, w.start);
-      else tl.fromTo(n, { yPercent: -30, opacity: 0 }, { yPercent: -50, opacity: 1, duration: 0.35, ease: "power3.out" }, w.start);
+        { scale: 1, yPercent: -50, filter: "blur(0px)", opacity: 1, duration: SP(0.26), ease: "expo.out" }, w.start);
+      else tl.fromTo(n, { yPercent: -30, opacity: 0 }, { yPercent: -50, opacity: 1, duration: SP(0.35), ease: "power3.out" }, w.start);
       tl.set(n, { visibility: "hidden" }, end);
+    });
+  };
+
+  // ---------------------------------------------------------------- Subtitles
+  // P.chunks = [{text, start, end, highlight?}] in seconds from the clip start; P.hide = [[a, b], ...]
+  // (times when another text graphic is on screen: subtitles step aside there)
+  B.Subtitles = () => {
+    const size = BASE * (P.scale || 0.95);
+    const hide = P.hide || [];
+    const covered = (a, b) => hide.some(([x, y]) => a < y && b > x);
+    (P.chunks || []).forEach((c) => {
+      if (covered(c.start + 0.05, c.end - 0.05)) return;
+      const boxed = TH.box !== "none" && P.boxed !== false;
+      const n = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? 0.3)}display:flex;justify-content:center;visibility:hidden">
+        <div class="sb" style="max-width:${W * 0.84}px;${boxed ? `padding:${size * 0.18}px ${size * 0.42}px;${boxCss(TH.radius * s)}` : `color:${TH.plainColor};text-shadow:${SHADOW};`}
+          ${SANS}font-size:${size}px;line-height:1.1;text-align:center;letter-spacing:${TH.tracking}em">${words(c.text, c.highlight)}</div></div>`);
+      root.appendChild(n);
+      tl.set(n, { visibility: "visible" }, c.start);
+      const ws = n.querySelectorAll(".w");
+      const per = Math.max(0.05, (c.end - c.start) / Math.max(1, ws.length));
+      if (P.karaoke !== false && TH.enter !== "typewriter") {  // words light up as they are spoken
+        ws.forEach((w, i) => tl.fromTo(w, { opacity: 0.35 }, { opacity: 1, duration: 0.12, ease: "power1.out" }, c.start + i * per));
+        tl.fromTo(n.querySelector(".sb"), { scale: 0.94, opacity: 0 }, { scale: 1, opacity: 1, duration: SP(0.22), ease: "expo.out" }, c.start);
+      } else enter(ws, c.start, per);
+      highlight(n, c.start + 0.1);
+      tl.set(n, { visibility: "hidden" }, c.end);
     });
   };
 
   // --------------------------------------------------------------------- List
   B.List = () => {
-    const size = BASE * (T ? 0.92 : 0.85), pal = K.colors.palette || [ACC];
+    const size = BASE * 0.8, pal = K.colors.palette || [ACC];
     const from = P.from || "right";
-    const wrap = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? 0.62)}display:flex;flex-direction:column;align-items:center;gap:${size * 0.32}px"></div>`);
+    const wrap = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? 0.4)}display:flex;flex-direction:column;align-items:${align};${leftPad}gap:${size * 0.32}px"></div>`);
     root.appendChild(wrap);
     P.items.forEach((it, i) => {
-      const c = T ? ACC : (P.colored === false ? ACC : (it.color || pal[i % pal.length]));
+      const c = TH.highlight === "box" || P.colored === false ? ACC : (it.color || pal[i % pal.length]);
       const icon = it.icon ? esc(it.icon) : (P.numbered ? String(i + 1) : (T ? "✓" : ""));
-      const card = T
-        ? `background:rgba(14,14,18,.8);color:#fff;border-radius:${20 * s}px;box-shadow:inset 0 0 0 ${1.5 * s}px rgba(255,255,255,.14),0 ${16 * s}px ${40 * s}px rgba(0,0,0,.4)`
-        : `background:#fff;color:#16161a;border-radius:${18 * s}px;box-shadow:0 ${12 * s}px ${34 * s}px rgba(0,0,0,.22)`;
-      const n = el(`<div class="it" style="display:flex;align-items:center;gap:${size * 0.45}px;min-width:${W * 0.5}px;max-width:${W * 0.86}px;padding:${size * 0.32}px ${size * 0.6}px ${size * 0.32}px ${size * 0.36}px;${card};
-        ${SANS}font-weight:${T ? 800 : 600};font-size:${size}px;letter-spacing:-0.015em">
-        <span class="ic" style="flex:none;width:${size * 1.25}px;height:${size * 1.25}px;border-radius:${T ? 12 * s : 999}px;background:${icon ? c : "transparent"};color:${lum(c) > 0.6 ? "#111" : "#fff"};
+      const n = el(`<div class="it" style="display:flex;align-items:center;gap:${size * 0.45}px;min-width:${W * 0.5}px;max-width:${W * 0.86}px;padding:${size * 0.32}px ${size * 0.6}px ${size * 0.32}px ${size * 0.36}px;${boxCss(TH.radius * s)};
+        ${SANS}font-size:${size}px;letter-spacing:-0.015em">
+        <span class="ic" style="flex:none;width:${size * 1.25}px;height:${size * 1.25}px;border-radius:${TH.radius > 16 ? 999 : 10 * s}px;background:${icon ? c : "transparent"};color:${lum(c) > 0.6 ? "#111" : "#fff"};
           display:flex;align-items:center;justify-content:center;font-size:${size * 0.8}px;font-weight:800;${!icon ? `border:${3 * s}px solid ${c}` : ""}">${icon}</span>
         <span class="tx">${words(it.text, it.highlight)}</span></div>`);
       wrap.appendChild(n);
       const t = it.start ?? i * 0.35, dx = from === "left" ? -1 : from === "right" ? 1 : 0;
       tl.fromTo(n, { x: dx * 80 * s, y: dx ? 0 : 40 * s, opacity: 0, filter: T ? `blur(${10 * s}px)` : "blur(0px)" },
-        { x: 0, y: 0, opacity: 1, filter: "blur(0px)", duration: 0.6, ease: "expo.out" }, t);
-      tl.from(n.querySelector(".ic"), { scale: 0, rotate: T ? -40 : 0, duration: 0.45, ease: "expo.out" }, t + 0.12);
+        { x: 0, y: 0, opacity: 1, filter: "blur(0px)", duration: SP(0.6), ease: "expo.out" }, t);
+      tl.from(n.querySelector(".ic"), { scale: 0, rotate: T ? -40 : 0, duration: SP(0.45), ease: "expo.out" }, t + 0.12);
       enter(n.querySelectorAll(".w"), t + 0.1, 0.04);
       highlight(n, t + 0.35);
     });
@@ -173,24 +230,27 @@
   // ---------------------------------------------------------------- ImageCard
   B.ImageCard = () => {
     const w = W * (P.w || 0.62), x = P.x ?? 0.5, y = P.y ?? 0.6;
-    const tilt = P.tilt ?? (T ? -4 : 0);
-    const frame = T ? `border:${12 * s}px solid #fff;border-radius:${22 * s}px;box-shadow:0 ${26 * s}px ${60 * s}px rgba(0,0,0,.5)`
-      : `border-radius:${28 * s}px;box-shadow:0 ${24 * s}px ${60 * s}px rgba(0,0,0,.35),0 0 0 ${1 * s}px rgba(255,255,255,.18)`;
-    const cap = P.caption ? `<div class="cap" style="position:absolute;left:50%;bottom:${-28 * s}px;transform:translate(-50%,0) rotate(${T ? 2 : 0}deg);white-space:nowrap;
-        ${SANS}font-weight:${T ? 900 : 650};font-size:${BASE * 0.62}px;padding:${BASE * 0.16}px ${BASE * 0.42}px;border-radius:${T ? 12 * s : 999}px;
-        background:${T ? ACC : "#fff"};color:${T ? onAcc : "#16161a"};${T ? "text-transform:uppercase;" : ""}box-shadow:0 ${10 * s}px ${26 * s}px rgba(0,0,0,.3)">${esc(P.caption)}</div>` : "";
+    const kind = P.frame && !["card", "polaroid", "phone"].includes(P.frame) ? P.frame : (P.frame === "polaroid" ? "sticker" : TH.image);
+    const tilt = P.tilt || TH.imageTilt;
+    const frame = kind === "sticker" ? `border:${12 * s}px solid #fff;border-radius:${22 * s}px;box-shadow:0 ${26 * s}px ${60 * s}px rgba(0,0,0,.5)`
+      : kind === "round" ? `border-radius:999px;box-shadow:0 ${24 * s}px ${60 * s}px rgba(0,0,0,.4),0 0 0 ${4 * s}px ${ACC}`
+      : kind === "none" ? "" : `border-radius:${(TH.radius + 2) * s}px;box-shadow:0 ${24 * s}px ${60 * s}px rgba(0,0,0,.35),0 0 0 ${1 * s}px rgba(255,255,255,.18)`;
+    const capLight = TH.highlight !== "box";
+    const cap = P.caption ? `<div class="cap" style="position:absolute;left:50%;bottom:${-28 * s}px;transform:translate(-50%,0) rotate(${-TH.stickerTilt}deg);white-space:nowrap;
+        ${SANS}font-size:${BASE * 0.55}px;padding:${BASE * 0.16}px ${BASE * 0.42}px;border-radius:${TH.radius > 16 ? 999 : 12 * s}px;
+        background:${capLight ? "#fff" : ACC};color:${capLight ? "#16161a" : onAcc};box-shadow:0 ${10 * s}px ${26 * s}px rgba(0,0,0,.3)">${CASE(esc(P.caption))}</div>` : "";
     const wrap = el(`<div class="abs" style="left:${x * 100}%;top:${(1 - y) * 100}%;width:${w}px;transform:translate(-50%,-50%)">
       <div class="card" style="position:relative;transform:rotate(${tilt}deg)">
-        <div class="ph" style="overflow:hidden;${frame};aspect-ratio:${P.aspect || "4/3"};background:#222">
+        <div class="ph" style="overflow:hidden;${frame};aspect-ratio:${kind === "round" ? "1/1" : (P.aspect || "4/3")};background:#222">
           <img src="${P.src}" style="width:100%;height:100%;object-fit:cover;display:block" /></div>${cap}</div></div>`);
     root.appendChild(wrap);
     const card = wrap.querySelector(".card"), img = wrap.querySelector("img");
-    if (T) tl.fromTo(card, { scale: 0.35, rotate: tilt - 14, opacity: 0 }, { scale: 1, rotate: tilt, opacity: 1, duration: 0.6, ease: "expo.out" }, 0);
-    else tl.fromTo(card, { y: 40 * s, scale: 0.95, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.8, ease: "power3.out" }, 0);
+    if (T) tl.fromTo(card, { scale: 0.35, rotate: tilt - 14, opacity: 0 }, { scale: 1, rotate: tilt, opacity: 1, duration: SP(0.6), ease: "expo.out" }, 0);
+    else tl.fromTo(card, { y: 40 * s, scale: 0.95, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: SP(0.8), ease: "power3.out" }, 0);
     tl.fromTo(img, { scale: 1.0 }, { scale: 1.08, duration: D, ease: "none" }, 0);
     if (P.floatPx !== 0) tl.to(card, { y: -(P.floatPx ?? 6) * s, duration: Math.max(0.5, D / 2), ease: "sine.inOut", yoyo: true, repeat: 1 }, 0.6);
     const c = wrap.querySelector(".cap");
-    if (c) tl.from(c, { scale: 0, opacity: 0, duration: 0.45, ease: "expo.out" }, T ? 0.35 : 0.45);
+    if (c) tl.from(c, { scale: 0, opacity: 0, duration: SP(0.45), ease: "expo.out" }, T ? 0.35 : 0.45);
     outro(wrap);
   };
 

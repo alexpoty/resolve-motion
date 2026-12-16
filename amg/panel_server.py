@@ -79,7 +79,7 @@ def public_settings(s: dict) -> dict:
     return out
 
 
-def frame_sheet(video: str, out_dir: str, n: int = 6) -> str:
+def frame_sheet(video: str, out_dir: str, n: int = 12) -> str:
     """Contact sheet of n frames (one image = far fewer tokens than n images)."""
     from .audio import ffmpeg_exe
     ff = ffmpeg_exe()
@@ -87,7 +87,7 @@ def frame_sheet(video: str, out_dir: str, n: int = 6) -> str:
     m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", probe)
     dur = (int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))) if m else 10.0
     fps = max(n / max(dur, 0.1), 0.05)
-    cols = 3
+    cols = 4 if n > 9 else 3
     rows = (n + cols - 1) // cols
     out = os.path.join(out_dir, os.path.splitext(os.path.basename(video))[0] + "_frames.jpg")
     subprocess.run([ff, "-v", "error", "-y", "-i", video, "-vf",
@@ -221,7 +221,7 @@ def start_render_all():
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.5"
+    server_version = "ResolveMotion/0.0.6"
 
     def log_message(self, *a):  # quiet
         pass
@@ -451,9 +451,17 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/draft_delete":
             return self._json({"ok": drafts.remove(data.get("id", ""))})
         if u.path == "/api/drafts_look":
-            look = "trend" if data.get("look") == "trend" else "clean"
+            look = data.get("look") if data.get("look") in ("clean", "trend", "reel") else "clean"
             save_settings({"look": look})
-            return self._json({"look": look, "changed": drafts.set_look(look)})
+            reel = None
+            if look == "reel":
+                try:
+                    with open(os.path.join(rb.project_paths()["previews"], "reel_style.json"), encoding="utf-8") as fh:
+                        spec = json.load(fh)
+                    reel = {"base": spec.get("base", "trend"), "theme": spec.get("theme") or {}}
+                except Exception:
+                    return self._json({"error": "No reel style copied for this project yet"}, 400)
+            return self._json({"look": look, "changed": drafts.set_look(look, reel)})
         if u.path == "/api/drafts_clear":
             return self._json({"removed": drafts.clear()})
         if u.path == "/api/proxy_render":

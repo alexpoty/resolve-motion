@@ -49,6 +49,15 @@ You control Resolve only through the resolve-motion tools. Workflow:
    user the drafts are ready to review in the panel (Drafts) and that "Render all" puts them on the
    timeline. Call render_drafts only when the user asks you to render. Without preview mode, use
    preview_frame on 2-3 key moments afterwards.
+REFERENCE REEL ("copy this reel"): the attached frame sheet shows 12 moments of it. Use
+   reference_frames(id, start, end) on 1-2 moments where text or images appear to see HOW they
+   animate. Then call copy_reel_style ONCE with a full theme (fonts as closest Google fonts, weight,
+   caps, colors, box/pill/sticker shapes, radius, highlight style, entrance animation and speed,
+   image framing, alignment) and copy its layout habits too: how much text per screen, where it
+   sits, how often images appear and how they are framed, list/number styles, backgrounds. Do not
+   ask to save it as a client: it belongs to this video. Say in 2-3 lines what you copied.
+   SUBTITLES: if the reel has subtitles or the user asks for them, call eg_subtitles LAST (after all
+   other graphics); they use the same look and step aside automatically under other graphics.
 4. Images: when the speaker names a concrete thing (object, place, product, person, body part),
    find_images (user folders first, then stocks) and show it with eg_image_card (short caption,
    1-3 words) for 1.5-3 s, usually above or beside the text, never over the face. About one image

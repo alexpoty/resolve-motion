@@ -18,7 +18,7 @@ _DEV = os.path.normpath(os.path.join(HERE, "..", "hyperframes"))
 HF_DIR = os.environ.get("AMG_HYPERFRAMES_DIR") or (
     _DEV if os.path.isfile(os.path.join(_DEV, "templates.js"))
     else os.path.expanduser("~/Movies/ResolveMotion/hyperframes"))
-TEMPLATES = ["Caption", "Headline", "Stack", "Kinetic", "List", "ImageCard"]
+TEMPLATES = ["Caption", "Headline", "Stack", "Kinetic", "List", "ImageCard", "Subtitles"]
 LOOKS = {
     # calm editorial look: one clean sans
     "clean": {"sans": {"family": "Inter", "style": "SemiBold"}, "display": {"family": "Inter", "style": "ExtraBold"}},
@@ -27,10 +27,21 @@ LOOKS = {
 }
 
 
-def apply_look(kit: dict, look: str | None) -> dict:
-    """Kit copy with the look's fonts (brand colors stay). look: clean | trend."""
-    look = look if look in LOOKS else "clean"
+def apply_look(kit: dict, look: str | None, reel: dict | None = None) -> dict:
+    """Kit copy with the look's fonts (brand colors stay). look: clean | trend | reel."""
     k = json.loads(json.dumps(kit))
+    if look == "reel":
+        base = (reel or {}).get("base", "trend")
+        th = (reel or {}).get("theme") or {}
+        if not k.get("keep_fonts"):
+            k.setdefault("fonts", {}).update(json.loads(json.dumps(LOOKS[base if base in LOOKS else "trend"])))
+        if th.get("textFont"):
+            k["fonts"]["sans"] = {"family": th["textFont"], "style": "Bold"}
+        if th.get("accentFont"):
+            k["fonts"]["display"] = {"family": th["accentFont"], "style": "Regular"}
+        k["fonts"].pop("sans_regular", None)
+        return k
+    look = look if look in LOOKS else "clean"
     if k.get("keep_fonts"):  # client kit with its own fonts (from website)
         return k
     k.setdefault("fonts", {}).update(json.loads(json.dumps(LOOKS[look])))
@@ -74,7 +85,7 @@ def build_project(template: str, props: dict, kit: dict, width: int, height: int
     if template not in TEMPLATES:
         raise RenderError(f"Unknown HyperFrames template {template}. Available: {TEMPLATES}")
     os.makedirs(dest, exist_ok=True)
-    kit = apply_look(kit, props.get("look"))
+    kit = apply_look(kit, props.get("look"), props.get("reel"))
     src = props.get("src")
     if src and not str(src).startswith(("http://", "https://", "data:")):
         full = src if os.path.isabs(src) else os.path.join(rr.REMOTION_DIR, "public", src)

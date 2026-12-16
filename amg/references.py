@@ -112,11 +112,18 @@ def _download_video(url: str, base: str) -> str | None:
         return None
     opts = {"outtmpl": base + ".%(ext)s", "format": "mp4/bestvideo[height<=1080]+bestaudio/best",
             "quiet": True, "no_warnings": True, "noplaylist": True, "max_filesize": 300 * 1024 * 1024}
-    try:
-        with yt_dlp.YoutubeDL(opts) as y:
-            info = y.extract_info(url, download=True)
-            path = y.prepare_filename(info)
-    except Exception:
+    path = None
+    # plain first; then with the user's browser login (Instagram often needs it)
+    for cookies in (None, ("chrome",), ("safari",), ("firefox",)):
+        o = dict(opts, **({"cookiesfrombrowser": cookies} if cookies else {}))
+        try:
+            with yt_dlp.YoutubeDL(o) as y:
+                info = y.extract_info(url, download=True)
+                path = y.prepare_filename(info)
+            break
+        except Exception:
+            continue
+    if path is None and not glob.glob(base + ".*"):
         return None
     if not os.path.exists(path):
         hits = glob.glob(base + ".*")

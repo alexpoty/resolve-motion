@@ -36,7 +36,7 @@ def set_face_zone(paths: dict, bottom: float, top: float) -> dict:
 
 def height(template: str, props: dict, aspect: float) -> float:
     """Rough height of a graphic as a fraction of the frame height. aspect = W / H."""
-    k = aspect / (9 / 16)  # 1.0 for 9:16
+    k = aspect / (9 / 16) if aspect < 1 else 16 / 9  # 1.0 for 9:16 (text px scale with the short side)
     if template == "Caption":
         n = len(str(props.get("text", "")).split())
         return (0.075 if n <= 5 else 0.12) * k
