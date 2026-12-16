@@ -217,7 +217,7 @@
       <button data-tab="chat" class="on">Chat</button><button data-tab="preview">Preview</button><button data-tab="clients">Clients</button><button data-tab="settings">Settings</button>
     </div>
   </div>
-  <div class="statbar"><span id="where">connecting…</span><span id="sb_look">Look: —</span><span>v0.0.8</span></div>
+  <div class="statbar"><span id="where">connecting…</span><span id="sb_client">Client: —</span><span id="sb_look">Look: —</span><span>v0.0.8</span></div>
 </header>
 
 <main>
@@ -400,6 +400,7 @@ async function refresh() {
     const c = s.kit?.colors || {};
     $("#chipdots").innerHTML = [c.accent, c.surface, c.text].filter(Boolean).map(x => `<i style="background:${esc(x)}"></i>`).join("");
     window._status = s;
+    const nc = !s.active_brand || s.active_brand === "clean_pills"; $("#sb_client").textContent = "Client: " + (nc ? "none (from reel)" : s.active_brand);
     const lk = s.settings?.look || "clean"; $("#sb_look").textContent = "Look: " + lk[0].toUpperCase() + lk.slice(1);
     return s;
   } catch (e) { $("#dot").className = "dot bad"; $("#where").textContent = "panel server not responding"; }
@@ -766,7 +767,19 @@ async function loadClients(select) {
   const s = await refresh(); if (!s) return;
   const kits = await Promise.all(s.brands.map(n => api("/api/brand?name=" + encodeURIComponent(n)).then(r => r.kit).catch(() => null)));
   const box = $("#brands"); box.innerHTML = "";
-  kits.filter(Boolean).forEach(k => {
+  // "No client" = the default kit: colors + fonts come from the reference reel (or the Clean/Trend look)
+  const dk = kits.find(k => k && k.name === "clean_pills");
+  if (dk) {
+    const on = (select || editing || s.active_brand) === "clean_pills";
+    const b = document.createElement("button");
+    b.className = "bcard nocl" + (on ? " sel" : "");
+    b.innerHTML = `<div class="sample" style="background:#1a1a1f;color:#f5f5f7">Aa <em style="background:#2f6bff;color:#fff">reel</em></div>
+      <b>No client</b><span class="hint" style="display:block;margin:2px 0 4px">Colors &amp; fonts from the reel</span>
+      <span class="brow">${s.active_brand === "clean_pills" ? `<span class="act">● Active</span>` : `<span class="hint">Click to use</span>`}<span class="hint">default</span></span>`;
+    b.onclick = async () => { await post("/api/brand/use", { name: "clean_pills" }); editing = "clean_pills"; loadClients("clean_pills"); };
+    box.appendChild(b);
+  }
+  kits.filter(k => k && k.name !== "clean_pills").forEach(k => {
     const c = k.colors || {};
     const b = document.createElement("button");
     b.className = "bcard" + ((select || editing || s.active_brand) === k.name ? " sel" : "");
@@ -793,7 +806,7 @@ async function loadClients(select) {
   }
 }
 function editKit(k) {
-  kit = k; editing = k.name; $("#b_name").value = k.name; $("#edtitle").textContent = "Quick settings · " + k.name;
+  kit = k; editing = k.name; $("#b_name").value = k.name; $("#edtitle").textContent = k.name === "clean_pills" ? "No client · graphics take colors & fonts from the reel (or the Clean/Trend look). Fields below are the fallback." : "Quick settings · " + k.name;
   $$("[data-k]").forEach(el => { let v = getK(k, el.dataset.k); if (el.dataset.type === "list") v = (v || []).join(", "); el.value = v ?? ""; });
   pickChip("#motionchips", k.motion?.in === "spring" || k.motion?.in === "smooth" || k.motion?.in === "fade" ? k.motion.in : "premium");
   pickChip("#casechips", k.text?.case || "as_is");
