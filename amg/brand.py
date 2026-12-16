@@ -110,6 +110,23 @@ def deep_merge(base: dict, over: dict) -> dict:
     return out
 
 
+CLIENT_KEYS = ("accent", "onAccent", "textFont", "accentFont")
+
+
+def is_client(work_dir: str) -> bool:
+    """A real client card is active (not the default / a built-in style)."""
+    return active_name(work_dir) not in (DEFAULT["name"], *PRESETS)
+
+
+def reel_for_kit(work_dir: str, spec: dict) -> dict:
+    """Reel spec for drafts: with a client active, the client's colors + fonts win over the reel's."""
+    theme = dict(spec.get("theme") or {})
+    if is_client(work_dir):
+        for k in CLIENT_KEYS:
+            theme.pop(k, None)
+    return {"base": spec.get("base", "trend"), "theme": theme}
+
+
 def list_brands(work_dir: str) -> list:
     d = _dir(work_dir)
     names = sorted(f[:-5] for f in os.listdir(d) if f.endswith(".json") and not f.startswith("_"))

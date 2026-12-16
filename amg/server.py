@@ -441,11 +441,7 @@ def _with_look(props: dict) -> dict:
         look = "clean"
     out = {**props, "look": look}
     if look == "reel" and spec:
-        theme = dict(spec.get("theme") or {})
-        if _client_selected():  # client card decides colors + fonts
-            for k in ("accent", "onAccent", "textFont", "accentFont"):
-                theme.pop(k, None)
-        out["reel"] = {"base": spec.get("base", "trend"), "theme": theme}
+        out["reel"] = bk.reel_for_kit(rb.WORK_DIR, spec)  # client card decides colors + fonts
     return out
 
 
@@ -468,7 +464,7 @@ def copy_reel_style(theme: dict, base: str = "trend", reference_id: str | None =
     with open(_reel_file(), "w", encoding="utf-8") as fh:
         json.dump(spec, fh, ensure_ascii=False, indent=1)
     _set_panel_setting("look", "reel")
-    n = drafts.set_look("reel", reel={"base": spec["base"], "theme": spec["theme"]})
+    n = drafts.set_look("reel", reel=bk.reel_for_kit(rb.WORK_DIR, spec))
     return {"ok": True, "saved": _reel_file(), "drafts_updated": n,
             "client_colors_fonts": _client_selected()}
 

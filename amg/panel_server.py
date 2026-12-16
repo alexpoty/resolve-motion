@@ -459,7 +459,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     with open(os.path.join(rb.project_paths()["previews"], "reel_style.json"), encoding="utf-8") as fh:
                         spec = json.load(fh)
-                    reel = {"base": spec.get("base", "trend"), "theme": spec.get("theme") or {}}
+                    reel = bk.reel_for_kit(rb.WORK_DIR, spec)
                 except Exception:
                     return self._json({"error": "No reel style copied for this project yet"}, 400)
             return self._json({"look": look, "changed": drafts.set_look(look, reel)})

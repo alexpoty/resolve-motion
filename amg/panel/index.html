@@ -828,6 +828,11 @@ $("#brandSave").onclick = async () => {
   });
   setK(settings, "motion.in", $("#motionchips .chip.on")?.dataset.v || "premium");
   setK(settings, "text.case", $("#casechips .chip.on")?.dataset.v || "as_is");
+  // fonts typed by hand belong to the client: keep them over the Clean/Trend/Reel fonts
+  if (kit && (getK(settings, "fonts.sans.family") !== getK(kit, "fonts.sans.family") || getK(settings, "fonts.display.family") !== getK(kit, "fonts.display.family"))) settings.keep_fonts = true;
+  // drop tracking junk (utm_*, fbclid, igsh) from links
+  const clean = u => { try { const x = new URL(/^https?:/.test(u) ? u : "https://" + u); [...x.searchParams.keys()].filter(q => /^(utm_|fbclid|gclid|igsh|si$)/.test(q)).forEach(q => x.searchParams.delete(q)); return x.toString(); } catch { return u; } };
+  [["sources.site", /\./], ["sources.instagram", /instagram\.com/]].forEach(([k, re]) => { const v = getK(settings, k); if (v && re.test(v)) setK(settings, k, clean(v)); });
   const name = $("#b_name").value.trim();
   if (!name) return $("#brandMsg").textContent = "Enter a client name";
   let base = kit?.name;
