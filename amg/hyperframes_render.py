@@ -31,6 +31,8 @@ def apply_look(kit: dict, look: str | None) -> dict:
     """Kit copy with the look's fonts (brand colors stay). look: clean | trend."""
     look = look if look in LOOKS else "clean"
     k = json.loads(json.dumps(kit))
+    if k.get("keep_fonts"):  # client kit with its own fonts (from website)
+        return k
     k.setdefault("fonts", {}).update(json.loads(json.dumps(LOOKS[look])))
     k["fonts"].pop("sans_regular", None)
     return k

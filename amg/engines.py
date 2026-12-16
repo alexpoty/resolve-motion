@@ -32,7 +32,12 @@ You control Resolve only through the resolve-motion tools. Workflow:
    invent a short client name) and say in 2-3 lines what you took from the references.
 2. For a video: transcribe_words, then plan graphics by meaning (hook word, key phrases with
    1-2 highlighted words, lists as they are spoken, numbers as counters, name plate, speaker card
-   on brand background for sections, punch-ins for emphasis). Then place them with eg_* tools. Files go to project_folder() (the folder the user picked in settings).
+   on brand background for sections, punch-ins for emphasis). Then place them with eg_* tools.
+   LAYOUT: before placing, look at ONE preview_frame of a typical talking moment and call
+   set_face_zone(face_bottom, face_top) with where the head is (y: 0 bottom .. 1 top). Then leave
+   y unset in eg_* calls: auto-layout puts text just under the face (chest), hooks and images
+   above the head, keeps clear of platform UI and of other graphics on screen at the same time.
+   Set y yourself only when a shot clearly needs it (different framing, empty side of frame). Files go to project_folder() (the folder the user picked in settings).
    Text, cards and images render into transparent clips. Engine: renderer="auto" uses the user's
    setting (HyperFrames/GSAP for Caption, Headline, Stack, Kinetic, List, ImageCard; others use
    Remotion). The visual LOOK (clean or trend) comes from the user's panel setting; don't fight it.

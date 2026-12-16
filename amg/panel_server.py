@@ -221,7 +221,7 @@ def start_render_all():
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.4"
+    server_version = "ResolveMotion/0.0.5"
 
     def log_message(self, *a):  # quiet
         pass
@@ -479,6 +479,19 @@ class Handler(BaseHTTPRequestHandler):
             if data.get("api_key", "").startswith("••••"):
                 data.pop("api_key")
             return self._json({"settings": public_settings(save_settings(data))})
+        if u.path == "/api/brand_from_links":
+            from . import brand_links as bl
+            try:
+                site = bl.from_website(data["site"]) if data.get("site") else None
+                ig = bl.from_instagram(data["instagram"]) if data.get("instagram") else None
+                settings, notes = bl.build_settings(site, ig)
+                notes += (site or {}).get("notes", []) + (ig or {}).get("notes", [])
+                settings["sources"] = {"site": data.get("site", ""), "instagram": data.get("instagram", "")}
+                kit = bk.save(rb.WORK_DIR, data["name"], settings, data.get("base"))
+                bk.activate(rb.WORK_DIR, data["name"])
+                return self._json({"kit": kit, "notes": notes})
+            except (KeyError, ValueError) as e:
+                return self._json({"error": str(e)}, 400)
         if u.path == "/api/brand":
             try:
                 kit = bk.save(rb.WORK_DIR, data["name"], data.get("settings", {}), data.get("base"))

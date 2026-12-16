@@ -20,6 +20,7 @@ from . import brand as bk
 from . import explainer as ex
 from . import remotion_render as rr
 from . import hyperframes_render as hfr
+from . import layout
 from . import drafts
 from . import fusion as fx
 from . import images as im
@@ -276,7 +277,7 @@ def place_image(source: str, at_sec: float, duration_sec: float = 2.0, animation
         if not os.path.exists(path):
             raise rb.ResolveError(f"File not found: {path}")
     item = rb.import_media([path], f"AMG/images/{kw}")[0]
-    track = rb.ensure_track(track)
+    track = rb.ensure_track(track, t0=at_sec, t1=at_sec + duration_sec)
     it = rb.place_clip(item, at_sec, duration_sec, track)
     g = fx.image_anim(int(round(duration_sec * rb.fps())), animation)
     res = rb.apply_graph(it, g)
@@ -381,11 +382,39 @@ def render_and_place(template: str, props: dict, t0: float, t1: float, track: in
         item.SetClipProperty("Alpha mode", "Straight")
     except Exception:
         pass
-    track = rb.ensure_track(track)
+    track = rb.ensure_track(track, t0=t0, t1=t1)
     it = rb.place_clip(item, t0, t1 - t0, track)
     s, e = rb.item_times(it)
     return {"ok": True, "renderer": engine, "template": template, "file": out, "track": track,
             "start_sec": round(s, 3), "end_sec": round(e, 3)}
+
+
+def _auto_place(template: str, props: dict, t0: float, t1: float) -> dict:
+    """y (and image width) chosen automatically: under/over the face, clear of other graphics."""
+    try:
+        w, h = rb.resolution()
+        others = drafts.load() if _panel_setting("preview_first", True) else []
+        paths = rb.project_paths()
+    except Exception:
+        return props
+    aspect = w / h
+    if template == "ImageCard" and props.get("w") is None:
+        fb, ft = layout.face_zone(paths)
+        room = max(layout.SAFE_TOP - ft, fb - layout.SAFE_BOTTOM) - 0.04
+        for cand in (0.62, 0.52, 0.44, 0.36, 0.3):
+            if layout.height(template, {"w": cand}, aspect) <= room:
+                break
+        props = {**props, "w": cand}
+    return {**props, "y": layout.auto_y(template, props, t0, t1, others, paths, aspect)}
+
+
+@mcp.tool()
+@_safe
+def set_face_zone(face_bottom: float, face_top: float) -> dict:
+    """Tell the auto-layout where the speaker's head is in this video (y: 0 bottom .. 1 top), e.g.
+    face_bottom=0.5, face_top=0.8. Look at one preview_frame first. Graphics without an explicit y
+    are then placed under or above the head, never on it, and never over each other."""
+    return layout.set_face_zone(rb.project_paths(), face_bottom, face_top)
 
 
 def _remotion_overlay(template: str, props: dict, t0: float, t1: float, track: int | None, brand: str | None,
@@ -393,6 +422,8 @@ def _remotion_overlay(template: str, props: dict, t0: float, t1: float, track: i
     """Make a graphic. In preview mode (panel setting, default on) it becomes a DRAFT with a still
     preview that the user approves in the panel; otherwise it is rendered and placed right away."""
     eng = _pick_engine(template, renderer or getattr(_RENDERER, "value", "auto"))
+    if props.get("y") is None:
+        props = _auto_place(template, props, t0, t1)
     if eng == "hyperframes":
         props = {**props, "look": props.get("look") or _panel_setting("look", "clean")}
     if _panel_setting("preview_first", True) and not getattr(_RENDERER, "final", False):
@@ -460,7 +491,7 @@ def eg_caption(text: str, start_sec: float, end_sec: float, highlight: list[str]
 @mcp.tool()
 @_safe
 def eg_headline(lead: str, keyword: str, start_sec: float, end_sec: float, keyword_sec: float | None = None,
-                y: float = 0.78, key_scale: float = 6.0, key_color: str | None = None,
+                y: float | None = None, key_scale: float = 6.0, key_color: str | None = None,
                 key_font: str = "display", italic_key: bool = False, renderer: str = "auto",
                 brand: str | None = None, track: int | None = None) -> dict:
     """Kinetic headline above the speaker: small lead line ("Nobody cares what you") then a huge
@@ -473,14 +504,14 @@ def eg_headline(lead: str, keyword: str, start_sec: float, end_sec: float, keywo
             "keywordSec": None if keyword_sec is None else max(0.0, keyword_sec - start_sec)},
             start_sec, end_sec, track, brand)
     k = _kit(brand)
-    return _overlay(lambda fr: ex.headline(fr, k, lead, keyword, start_sec, end_sec, y, keyword_sec,
+    return _overlay(lambda fr: ex.headline(fr, k, lead, keyword, start_sec, end_sec, 0.78 if y is None else y, keyword_sec,
                                            key_scale=min(key_scale, 2.5), key_color=key_color, key_font=key_font),
                     start_sec, end_sec, track)
 
 
 @mcp.tool()
 @_safe
-def eg_list(items: list[dict], end_sec: float, x: float = 0.5, y_top: float = 0.7, colored: bool = True,
+def eg_list(items: list[dict], end_sec: float, x: float = 0.5, y_top: float | None = None, colored: bool = True,
             direction: str = "right", size_px: float | None = None, numbered: bool = False,
             renderer: str = "auto", brand: str | None = None, track: int | None = None) -> dict:
     """List that builds up as the speaker names things: items=[{"text": "Late payments",
@@ -494,13 +525,13 @@ def eg_list(items: list[dict], end_sec: float, x: float = 0.5, y_top: float = 0.
                                           "numbered": numbered, "sizePx": size_px}, t0, end_sec, track, brand,
                                  renderer)
     k = _kit(brand)
-    return _overlay(lambda fr: ex.list_items(fr, k, items, end_sec, x, y_top, colored=colored,
+    return _overlay(lambda fr: ex.list_items(fr, k, items, end_sec, x, 0.4 if y_top is None else y_top, colored=colored,
                                              direction=direction, size_px=size_px), t0, end_sec, track)
 
 
 @mcp.tool()
 @_safe
-def eg_big_word(text: str, start_sec: float, end_sec: float, y: float = 0.72, color: str | None = None,
+def eg_big_word(text: str, start_sec: float, end_sec: float, y: float | None = None, color: str | None = None,
                 size_px: float | None = None, glow: bool = True, outline: bool = False,
                 renderer: str = "auto", brand: str | None = None, track: int | None = None) -> dict:
     """Huge display-font hook word (e.g. "Denied") with blur-in and slow zoom. outline=True draws
@@ -509,7 +540,7 @@ def eg_big_word(text: str, start_sec: float, end_sec: float, y: float = 0.72, co
         return _remotion_overlay("BigWord", {"text": text, "y": y, "color": color, "sizePx": size_px,
                                              "outline": outline}, start_sec, end_sec, track, brand)
     k = _kit(brand)
-    return _overlay(lambda fr: ex.big_word(fr, k, text, start_sec, end_sec, y, color, size_px, glow),
+    return _overlay(lambda fr: ex.big_word(fr, k, text, start_sec, end_sec, 0.72 if y is None else y, color, size_px, glow),
                     start_sec, end_sec, track)
 
 
@@ -525,7 +556,7 @@ def project_folder(path: str | None = None) -> dict:
 
 @mcp.tool()
 @_safe
-def eg_stack(top: str, bottom: str, start_sec: float, end_sec: float, y: float = 0.42,
+def eg_stack(top: str, bottom: str, start_sec: float, end_sec: float, y: float | None = None,
              pill_color: str | None = None, renderer: str = "auto", brand: str | None = None,
              track: int | None = None) -> dict:
     """Two-tier label: caps line on top + outlined glowing accent pill below
@@ -536,7 +567,7 @@ def eg_stack(top: str, bottom: str, start_sec: float, end_sec: float, y: float =
 
 @mcp.tool()
 @_safe
-def eg_kinetic(words: list[dict], start_sec: float, end_sec: float, y: float = 0.4,
+def eg_kinetic(words: list[dict], start_sec: float, end_sec: float, y: float | None = None,
                size_px: float | None = None, renderer: str = "auto", brand: str | None = None,
                track: int | None = None) -> dict:
     """Fast one-word-at-a-time kinetic captions for CTA / high-energy parts.
@@ -592,8 +623,8 @@ def eg_focus_brackets(start_sec: float, end_sec: float, x: float = 0.5, y: float
 
 @mcp.tool()
 @_safe
-def eg_image_card(source: str, start_sec: float, end_sec: float, x: float = 0.5, y: float = 0.6,
-                  w: float = 0.62, frame: str = "card", tilt: float = 0.0, caption: str | None = None,
+def eg_image_card(source: str, start_sec: float, end_sec: float, x: float = 0.5, y: float | None = None,
+                  w: float | None = None, frame: str = "card", tilt: float = 0.0, caption: str | None = None,
                   float_px: float = 6.0, keyword: str = "", credits: dict | None = None,
                   renderer: str = "auto", brand: str | None = None, track: int | None = None) -> dict:
     """Image as a designed element: rounded card with shadow, polaroid, or phone frame, springing in,

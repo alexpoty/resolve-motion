@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Resolve Motion v0.0.4</title>
+<title>Resolve Motion v0.0.5</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
@@ -163,7 +163,7 @@
 <body>
 <header>
   <div class="top">
-    <span class="dot" id="dot"></span><span class="logo">Resolve Motion <small style="opacity:.5;font-weight:400">v0.0.4</small></span>
+    <span class="dot" id="dot"></span><span class="logo">Resolve Motion <small style="opacity:.5;font-weight:400">v0.0.5</small></span>
     <span id="where">connecting…</span>
     <button class="icon" id="newchat" title="New chat">↺</button>
   </div>
@@ -234,6 +234,9 @@
 
       <h3 id="edtitle">Quick settings</h3>
       <label class="f">Name</label><input id="b_name" placeholder="e.g. Smile Clinic">
+      <label class="f">Website</label><input id="b_site" data-k="sources.site" placeholder="smileclinic.com">
+      <label class="f">Instagram</label><input id="b_ig" data-k="sources.instagram" placeholder="@smileclinic">
+      <div class="row" style="margin-top:8px"><button class="btn" id="brandLinks">Get colors and fonts from links</button><span id="linksMsg" class="hint"></span></div>
       <label class="f">Colors</label>
       <div class="colors">
         <div><input type="color" data-k="colors.accent"><span>Accent</span></div>
@@ -761,6 +764,18 @@ $("#brandSave").onclick = async () => {
   const r = await post("/api/brand", { name, settings, base: kit?.name });
   $("#brandMsg").textContent = r.error ? r.error : "Saved ✓";
   if (!r.error) { editing = r.kit.name; loadClients(r.kit.name); }
+};
+
+$("#brandLinks").onclick = async () => {
+  const name = $("#b_name").value.trim(), site = $("#b_site").value.trim(), instagram = $("#b_ig").value.trim();
+  if (!name) return $("#linksMsg").textContent = "Enter a client name first";
+  if (!site && !instagram) return $("#linksMsg").textContent = "Add a website or Instagram";
+  $("#linksMsg").textContent = "Reading the brand… (up to a minute)"; $("#brandLinks").disabled = true;
+  const r = await post("/api/brand_from_links", { name, site, instagram, base: kit?.name });
+  $("#brandLinks").disabled = false;
+  if (r.error) return $("#linksMsg").textContent = r.error;
+  $("#linksMsg").textContent = "Found: " + (r.notes || []).join("; ") + ". Saved ✓";
+  editing = r.kit.name; loadClients(r.kit.name);
 };
 
 // ---------------- settings

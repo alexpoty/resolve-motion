@@ -300,11 +300,57 @@ def import_media(paths: list, folder: str = "AMG") -> list:
     return items
 
 
-def ensure_track(index: int | None, kind: str = "video") -> int:
-    """index None -> add a new empty track on top."""
+def _is_ours(it) -> bool:
+    """Clip made by this plugin (graphics, holders, images) rather than the user's footage."""
+    try:
+        mpi = it.GetMediaPoolItem()
+        path = (mpi.GetClipProperty("File Path") or "") if mpi else ""
+    except Exception:
+        return False
+    if not path:
+        return False
+    roots = [os.path.realpath(WORK_DIR), os.path.realpath(save_root())]
+    rp = os.path.realpath(path)
+    return any(rp.startswith(r + os.sep) for r in roots)
+
+
+def free_track(t0: float, t1: float) -> int:
+    """Lowest video track above all of the user's footage that is empty between t0 and t1.
+    Adds a new track on top only when every such track is busy (up to 100 tracks)."""
+    tl = timeline()
+    n = int(tl.GetTrackCount("video"))
+    start = int(tl.GetStartFrame())
+    a, b = sec_to_frame(t0), sec_to_frame(t1)
+    busy, footage_top = {}, 0
+    for i in range(1, n + 1):
+        spans = []
+        for it in tl.GetItemListInTrack("video", i) or []:
+            s_, e_ = int(it.GetStart()), int(it.GetEnd())
+            spans.append((s_, e_))
+            if not _is_ours(it):
+                footage_top = i
+        busy[i] = spans
+    for i in range(footage_top + 1, n + 1):
+        try:
+            if tl.GetIsTrackLocked("video", i) or not tl.GetIsTrackEnabled("video", i):
+                continue
+        except Exception:
+            pass
+        if all(e_ <= a or s_ >= b for s_, e_ in busy[i]):
+            return i
+    if n >= 100:
+        raise ResolveError("No free video track (100 tracks used)")
+    tl.AddTrack("video")
+    return n + 1
+
+
+def ensure_track(index: int | None, kind: str = "video", t0: float | None = None, t1: float | None = None) -> int:
+    """index None -> lowest free track for [t0, t1] (or a new track on top if no times given)."""
     tl = timeline()
     n = int(tl.GetTrackCount(kind))
     if index is None:
+        if kind == "video" and t0 is not None and t1 is not None:
+            return free_track(t0, t1)
         tl.AddTrack(kind)
         return n + 1
     while n < index:
@@ -413,7 +459,7 @@ comp:Unlock()
 
 def add_graphic(graph: "fx.FusionGraph", t0: float, t1: float, track: int | None = None) -> dict:
     """Put a graphic on its own track from t0 to t1 (timeline seconds)."""
-    track = ensure_track(track)
+    track = ensure_track(track, t0=t0, t1=t1)
     it = place_clip(holder_item(), t0, t1 - t0, track)
     try:
         res = apply_graph(it, graph)
