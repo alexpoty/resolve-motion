@@ -673,7 +673,8 @@ def eg_title_card(title: str, start_sec: float, end_sec: float, highlight: list[
                   kicker: str = "", number: str | None = None, sub: str = "", bg: str | None = None,
                   ink: str | None = None, transition: str = "wipe", scale: float = 1.0,
                   brand: str | None = None, track: int | None = None) -> dict:
-    """FULL-SCREEN title card that covers the video (reel-style interstitial, e.g. a cream card
+    """ONLY when the reference reel has full-screen cards or the user asks for them; never by default.
+    FULL-SCREEN title card that covers the video (reel-style interstitial, e.g. a cream card
     "3 nerves you can mobilize" or a section card "2 · Radial nerve"). Use for section breaks or the
     hook/CTA when the reference reel has such cards; keep them short (1-2.5 s). highlight: words in the
     accent color. number: section badge. bg/ink: card and text colors (default: the reel theme's
@@ -688,7 +689,8 @@ def eg_title_card(title: str, start_sec: float, end_sec: float, highlight: list[
 @_safe
 def eg_transition(at_sec: float, style: str = "wipe", duration: float = 0.5, color: str | None = None,
                   direction: str = "left", track: int | None = None) -> dict:
-    """Graphic transition centered on a cut or section change at at_sec (timeline sec), copied from the
+    """ONLY when the reference reel uses such transitions or the user asks; never by default.
+    Graphic transition centered on a cut or section change at at_sec (timeline sec), copied from the
     reference reel: wipe (color panel sweeps across) | flash (white flash) | circle | bars | blur.
     color: default accent (flash: white). direction (wipe): left | right | up | down. 0.3-0.7 s.
     It covers the frame for a moment, so the cut underneath is hidden. HyperFrames only."""

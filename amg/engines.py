@@ -58,7 +58,8 @@ REFERENCE REEL ("copy this reel"): the attached frame sheet shows 12 moments of 
    list/number styles, backgrounds. If the reel cuts to FULL-SCREEN title/section cards (e.g. cream
    cards with big text), recreate them with eg_title_card at the matching moments. Copy its
    TRANSITIONS too: for each wipe/flash/zoom-blur between shots or sections, add eg_transition at
-   our matching cut or section change (same style, color and speed). Do not
+   our matching cut or section change (same style, color and speed). Without such a reel (or the
+   user asking), never use eg_title_card or eg_transition. Do not
    ask to save it as a client: it belongs to this video. Say in 2-3 lines what you copied.
    SUBTITLES: if the reel has subtitles or the user asks for them, call eg_subtitles LAST (after all
    other graphics); they use the same look and step aside automatically under other graphics.
