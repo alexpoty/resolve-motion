@@ -101,6 +101,8 @@ def from_website(url: str) -> dict:
     if refs._screenshot(url, shot):
         out["screenshot"] = shot
         out["shot_colors"] = image_colors([shot])
+    else:
+        out["notes"].append("site screenshot failed, colors may be incomplete (check the accent)")
     return out
 
 

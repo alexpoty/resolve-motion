@@ -105,7 +105,7 @@ def _screenshot(url: str, out: str) -> bool:
     try:
         r = subprocess.run([b, "--headless=new", "--hide-scrollbars", "--disable-gpu", "--window-size=1280,2000",
                             "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-                            f"--user-data-dir={prof}", f"--screenshot={out}", "--virtual-time-budget=6000", url],
+                            f"--user-data-dir={prof}", f"--screenshot={out}", "--timeout=8000", url],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=40)
     except Exception:  # hung or crashed browser: go on without a screenshot
         return False
