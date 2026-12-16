@@ -173,6 +173,12 @@ def remove(did: str) -> bool:
 
 def clear() -> int:
     items = load()
+    if items:  # keep a dated copy (texts, times, props) so a cleared list can be brought back
+        try:
+            with open(_path()[:-5] + time.strftime("_cleared_%Y%m%d-%H%M%S.json"), "w", encoding="utf-8") as fh:
+                json.dump(items, fh, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
     for d in items:
         remove(d["id"])
     return len(items)

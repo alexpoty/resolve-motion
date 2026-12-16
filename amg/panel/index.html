@@ -568,7 +568,11 @@ function draftCard(d) {
   return c;
 }
 $("#zoom").onclick = () => $("#zoom").classList.remove("on");
-$("#dclear").onclick = async () => { await post("/api/drafts_clear"); loadDrafts(); };
+$("#dclear").onclick = async (e) => {
+  const b = e.currentTarget;
+  if (!b.classList.contains("sure")) { b.classList.add("sure"); const t = b.textContent; b.textContent = "Clear all?"; setTimeout(() => { b.classList.remove("sure"); b.textContent = t; }, 2500); return; }
+  b.classList.remove("sure"); b.textContent = "Clear"; await post("/api/drafts_clear"); loadDrafts();
+};
 
 
 // ---------------- live preview player
