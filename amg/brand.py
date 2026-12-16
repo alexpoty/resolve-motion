@@ -143,6 +143,44 @@ def save(work_dir: str, name: str, settings: dict, base: str | None = None) -> d
     return kit
 
 
+def is_saved(work_dir: str, name: str) -> bool:
+    return os.path.exists(os.path.join(_dir(work_dir), f"{name}.json"))
+
+
+def active_name(work_dir: str) -> str:
+    p = os.path.join(_dir(work_dir), "_active.txt")
+    return open(p, encoding="utf-8").read().strip() if os.path.exists(p) else DEFAULT["name"]
+
+
+def delete(work_dir: str, name: str) -> bool:
+    """Remove a saved client. Built-in looks can't be removed (a saved override of one is)."""
+    path = os.path.join(_dir(work_dir), f"{name}.json")
+    if not os.path.exists(path):
+        return False
+    os.remove(path)
+    if active_name(work_dir) == name:
+        with open(os.path.join(_dir(work_dir), "_active.txt"), "w", encoding="utf-8") as fh:
+            fh.write(DEFAULT["name"])
+    return True
+
+
+def rename(work_dir: str, old: str, new: str) -> dict:
+    if not _SAFE.match(new):
+        raise ValueError("Client name: letters, digits, space, - and _ only")
+    if new in list_brands(work_dir) and new != old:
+        raise ValueError(f"A client called '{new}' already exists")
+    kit = load(work_dir, old)
+    kit["name"] = new
+    with open(os.path.join(_dir(work_dir), f"{new}.json"), "w", encoding="utf-8") as fh:
+        json.dump(kit, fh, ensure_ascii=False, indent=2)
+    was_active = active_name(work_dir) == old
+    if is_saved(work_dir, old) and new != old:
+        os.remove(os.path.join(_dir(work_dir), f"{old}.json"))
+    if was_active:
+        activate(work_dir, new)
+    return kit
+
+
 def activate(work_dir: str, name: str) -> dict:
     kit = load(work_dir, name)
     with open(os.path.join(_dir(work_dir), "_active.txt"), "w", encoding="utf-8") as fh:

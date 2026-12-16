@@ -221,7 +221,7 @@ def start_render_all():
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.6"
+    server_version = "ResolveMotion/0.0.7"
 
     def log_message(self, *a):  # quiet
         pass
@@ -261,7 +261,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/status":
             st = {"settings": public_settings(load_settings()), "busy": SESSION.busy,
                   "claude_code": bool(engines.find_claude()), "models": engines.MODELS,
-                  "brands": bk.list_brands(rb.WORK_DIR)}
+                  "brands": bk.list_brands(rb.WORK_DIR),
+                  "saved_brands": [n for n in bk.list_brands(rb.WORK_DIR) if bk.is_saved(rb.WORK_DIR, n)]}
             try:
                 k = bk.load(rb.WORK_DIR)
                 st["active_brand"] = k["name"]
@@ -506,6 +507,13 @@ class Handler(BaseHTTPRequestHandler):
                 if data.get("activate", True):
                     bk.activate(rb.WORK_DIR, data["name"])
                 return self._json({"kit": kit})
+            except (KeyError, ValueError) as e:
+                return self._json({"error": str(e)}, 400)
+        if u.path == "/api/brand_delete":
+            return self._json({"ok": bk.delete(rb.WORK_DIR, data.get("name", ""))})
+        if u.path == "/api/brand_rename":
+            try:
+                return self._json({"kit": bk.rename(rb.WORK_DIR, data["old"], data["new"])})
             except (KeyError, ValueError) as e:
                 return self._json({"error": str(e)}, 400)
         if u.path == "/api/brand/use":

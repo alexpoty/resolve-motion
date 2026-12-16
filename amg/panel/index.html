@@ -2,13 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Resolve Motion v0.0.6</title>
+<title>Resolve Motion v0.0.7</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
-    --bg:#1b1b1e; --panel:#242428; --raised:#2c2c31; --line:#34343a; --text:#e8e8ea; --dim:#9a9aa2;
-    --acc:#f5c518; --acc-ink:#111; --err:#ff6b5e; --ok:#3ddc84;
-    --r-in:6px; --r-card:10px; --r-pill:14px;
+    /* Studio design system (shared with the future hub): near-black cinema, white bold type, one blue accent */
+    --bg:#08080a; --panel:#111114; --raised:#1a1a1f; --line:#222228; --text:#f5f5f7; --dim:#8b8b95;
+    --acc:#2f6bff; --acc-hi:#4a80ff; --acc-ink:#ffffff; --err:#ff5d52; --ok:#34d27b;
+    --r-in:10px; --r-card:14px; --r-pill:999px;
   }
   * { box-sizing:border-box; }
   html, body { height:100%; }
@@ -158,13 +159,56 @@
   #zoom { position:fixed; inset:0; background:rgba(0,0,0,.85); display:none; place-items:center; z-index:10; cursor:zoom-out; }
   #zoom.on { display:grid; } #zoom img { max-width:94%; max-height:94%; border-radius:8px; }
   .toggle { display:flex; align-items:center; gap:8px; } .toggle input { width:auto; }
+
+  /* ---- studio skin ---- */
+  body { font:13px/1.45 "Inter", -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; -webkit-font-smoothing:antialiased; }
+  header { background:radial-gradient(120% 140% at 50% -40%, rgba(255,170,90,.16), transparent 60%), var(--bg); border-bottom:1px solid var(--line); padding:12px 14px 10px; }
+  .logo { font-weight:800; letter-spacing:-.03em; font-size:15px; }
+  h3 { font-size:15px; text-transform:none; letter-spacing:-.02em; color:var(--text); font-weight:800; margin:20px 0 10px; }
+  .seg { background:transparent; border:0; padding:0; gap:2px; }
+  .seg button { color:var(--dim); font-weight:500; padding:6px 10px; border-radius:999px; }
+  .seg button:hover { color:var(--text); }
+  .seg button.on { background:var(--raised); color:var(--text); box-shadow:inset 0 0 0 1px var(--line); }
+  .icon, .brandchip { border-radius:999px; background:var(--panel); }
+  .btn { border-radius:999px; padding:7px 14px; font-weight:500; background:var(--panel); }
+  .btn:hover { border-color:#3a3a44; background:var(--raised); }
+  .btn.primary, .chip.on, #send, .play { background:var(--acc); border-color:var(--acc); color:var(--acc-ink); font-weight:600; }
+  .btn.primary:hover, #send:hover, .play:hover { background:var(--acc-hi); }
+  .chip { border-radius:999px; padding:5px 12px; background:var(--panel); color:var(--dim); }
+  .chip:hover { color:var(--text); }
+  .tile { background:linear-gradient(180deg, #141418, #0f0f12); border-radius:16px; padding:12px; }
+  .tile:hover { border-color:var(--acc); box-shadow:0 0 0 3px rgba(47,107,255,.15); }
+  .tile b { font-weight:700; letter-spacing:-.01em; }
+  .me { background:#12234d; }
+  .ai { background:var(--panel); border:1px solid var(--line); }
+  .composer { border-radius:999px; padding:6px 6px 6px 16px; background:var(--panel); }
+  .composer:focus-within { border-color:var(--acc); }
+  input, select { border-radius:var(--r-in); background:var(--panel); }
+  input:focus, select:focus { outline:0; border-color:var(--acc); }
+  .card, .bcard, .radio label, #tl, .dcard { border-radius:var(--r-card); }
+  .bcard { background:linear-gradient(180deg, #141418, #0f0f12); }
+  .bcard.sel { border-color:var(--acc); }
+  .bcard .act { color:var(--acc-hi); font-weight:600; }
+  .brow { display:flex; justify-content:space-between; align-items:center; gap:6px; }
+  .del { font-size:10px; color:var(--dim); border:1px solid var(--line); border-radius:999px; padding:1px 8px; }
+  .del:hover { color:var(--err); border-color:var(--err); }
+  .del.sure { color:#fff; background:var(--err); border-color:var(--err); }
+  .welcome { font-size:20px; font-weight:800; letter-spacing:-.03em; color:var(--text); line-height:1.15; margin:4px 0 12px; }
+  #drafts { background:var(--panel); }
+  .blk { background:#14254f; border-color:#2a4aa0; }
+  .blk.sel { background:var(--acc); border-color:var(--acc); color:#fff; }
+  #phead { background:#fff; }
+  #pstage { border-radius:14px; box-shadow:0 20px 60px rgba(0,0,0,.6); }
+  .statbar { display:flex; align-items:center; gap:0; font-size:11px; color:var(--dim); border-top:1px solid var(--line); margin:0 -14px -10px; padding:6px 14px; }
+  .statbar span { padding:0 10px; border-left:1px solid var(--line); white-space:nowrap; } .statbar span:first-child { padding-left:0; border-left:0; color:var(--text); }
+  ::-webkit-scrollbar { width:8px; height:8px; } ::-webkit-scrollbar-thumb { background:#26262c; border-radius:8px; }
 </style>
 </head>
 <body>
 <header>
   <div class="top">
-    <span class="dot" id="dot"></span><span class="logo">Resolve Motion <small style="opacity:.5;font-weight:400">v0.0.6</small></span>
-    <span id="where">connecting…</span>
+    <span class="dot" id="dot"></span><span class="logo">Resolve Motion</span>
+    <span style="flex:1"></span>
     <button class="icon" id="newchat" title="New chat">↺</button>
   </div>
   <div class="top">
@@ -173,6 +217,7 @@
       <button data-tab="chat" class="on">Chat</button><button data-tab="preview">Preview</button><button data-tab="clients">Clients</button><button data-tab="settings">Settings</button>
     </div>
   </div>
+  <div class="statbar"><span id="where">connecting…</span><span id="sb_look">Look: —</span><span>v0.0.7</span></div>
 </header>
 
 <main>
@@ -180,7 +225,8 @@
   <section class="tab on" id="tab-chat">
     <div class="scroll" id="chatscroll">
       <div id="intro">
-        <div class="welcome">What should we do with the video on the timeline? Pick a tile or type your own request. Drag references anywhere into this window.</div>
+        <div class="welcome">Make the edit move.</div>
+        <div class="hint" style="margin:-6px 0 12px;font-size:12px">Pick a tile or type a request. Drop references or a reel link anywhere in this window.</div>
         <div class="tiles">
           <button class="tile" data-q="Design the whole video on the timeline as an expert video in the active style: hook, key phrases, lists, numbers, name plate."><span class="ic">✦</span><b>Design the video</b><span>Hook, phrases, lists and numbers from speech</span></button>
           <button class="tile" data-q="Make only key-phrase pills from the speech, nothing else."><span class="ic">▭</span><b>Pills only</b><span>Key phrases with highlighted words</span></button>
@@ -277,7 +323,7 @@
           <div><label class="f">Intro frames</label><input type="number" data-k="motion.in_frames" data-type="num"></div>
         </div>
       </details>
-      <div class="savebar"><button class="btn primary" id="brandSave">Save and make active</button><button class="btn" id="brandNew">＋ New client</button><span id="brandMsg" class="hint"></span></div>
+      <div class="savebar"><button class="btn primary" id="brandSave">Save and make active</button><button class="btn" id="brandNew">＋ New client</button><span class="hint">Change the name and save to rename.</span><span id="brandMsg" class="hint"></span></div>
     </div>
   </section>
 
@@ -354,6 +400,7 @@ async function refresh() {
     const c = s.kit?.colors || {};
     $("#chipdots").innerHTML = [c.accent, c.surface, c.text].filter(Boolean).map(x => `<i style="background:${esc(x)}"></i>`).join("");
     window._status = s;
+    const lk = s.settings?.look || "clean"; $("#sb_look").textContent = "Look: " + lk[0].toUpperCase() + lk.slice(1);
     return s;
   } catch (e) { $("#dot").className = "dot bad"; $("#where").textContent = "panel server not responding"; }
 }
@@ -725,8 +772,17 @@ async function loadClients(select) {
     b.className = "bcard" + ((select || editing || s.active_brand) === k.name ? " sel" : "");
     b.innerHTML = `<div class="sample" style="background:${esc(c.background)};color:${esc(c.text_dark)};font-family:'${esc(k.fonts?.sans?.family)}'">Aa <em style="background:${esc(c.accent)};color:${esc(c.text_dark)}">key</em></div>
       <b>${esc(k.name)}</b><span class="dots">${[c.accent, c.surface, c.text, c.background].map(x => `<i style="background:${esc(x)}"></i>`).join("")}</span>
-      ${k.name === s.active_brand ? `<span class="act">● active</span>` : `<span class="hint">click to select</span>`}`;
-    b.onclick = async () => { await post("/api/brand/use", { name: k.name }); editKit(k); loadClients(k.name); };
+      <span class="brow">${k.name === s.active_brand ? `<span class="act">● Active</span>` : `<span class="hint">Click to use</span>`}
+      ${(s.saved_brands || []).includes(k.name) ? `<span class="del" title="Delete client">Delete</span>` : `<span class="hint">built-in</span>`}</span>`;
+    b.onclick = async (e) => {
+      const del = e.target.closest(".del");
+      if (del) {
+        e.stopPropagation();
+        if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "Delete?"; setTimeout(() => { del.classList.remove("sure"); del.textContent = "Delete"; }, 2500); return; }
+        await post("/api/brand_delete", { name: k.name }); editing = null; $("#brandMsg").textContent = `Deleted ${k.name}`; return loadClients();
+      }
+      await post("/api/brand/use", { name: k.name }); editKit(k); loadClients(k.name);
+    };
     box.appendChild(b);
   });
   const cur = kits.find(k => k && k.name === (select || editing || s.active_brand)) || kits[0];
@@ -761,7 +817,13 @@ $("#brandSave").onclick = async () => {
   setK(settings, "text.case", $("#casechips .chip.on")?.dataset.v || "as_is");
   const name = $("#b_name").value.trim();
   if (!name) return $("#brandMsg").textContent = "Enter a client name";
-  const r = await post("/api/brand", { name, settings, base: kit?.name });
+  let base = kit?.name;
+  if (editing && name !== editing && (window._status?.saved_brands || []).includes(editing)) {  // rename
+    const rn = await post("/api/brand_rename", { old: editing, new: name });
+    if (rn.error) return $("#brandMsg").textContent = rn.error;
+    base = name;
+  }
+  const r = await post("/api/brand", { name, settings, base });
   $("#brandMsg").textContent = r.error ? r.error : "Saved ✓";
   if (!r.error) { editing = r.kit.name; loadClients(r.kit.name); }
 };
