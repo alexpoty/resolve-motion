@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Resolve Motion v0.0.7</title>
+<title>Resolve Motion v0.0.8</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
@@ -217,7 +217,7 @@
       <button data-tab="chat" class="on">Chat</button><button data-tab="preview">Preview</button><button data-tab="clients">Clients</button><button data-tab="settings">Settings</button>
     </div>
   </div>
-  <div class="statbar"><span id="where">connecting…</span><span id="sb_look">Look: —</span><span>v0.0.7</span></div>
+  <div class="statbar"><span id="where">connecting…</span><span id="sb_look">Look: —</span><span>v0.0.8</span></div>
 </header>
 
 <main>
@@ -833,7 +833,9 @@ $("#brandLinks").onclick = async () => {
   if (!name) return $("#linksMsg").textContent = "Enter a client name first";
   if (!site && !instagram) return $("#linksMsg").textContent = "Add a website or Instagram";
   $("#linksMsg").textContent = "Reading the brand… (up to a minute)"; $("#brandLinks").disabled = true;
-  const r = await post("/api/brand_from_links", { name, site, instagram, base: kit?.name });
+  let r;
+  try { r = await post("/api/brand_from_links", { name, site, instagram, base: kit?.name }); }
+  catch (e) { r = { error: "Couldn't read the brand (no answer from the panel server)" }; }
   $("#brandLinks").disabled = false;
   if (r.error) return $("#linksMsg").textContent = r.error;
   $("#linksMsg").textContent = "Found: " + (r.notes || []).join("; ") + ". Saved ✓";

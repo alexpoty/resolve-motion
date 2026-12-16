@@ -85,13 +85,14 @@ def add_file(src_path: str, name: str, frame_sheet) -> dict:
 
 # ------------------------------------------------------------------ links
 def _browser() -> str | None:
-    cands = [os.environ.get("AMG_BROWSER_EXECUTABLE"),
-             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-             "/Applications/Chromium.app/Contents/MacOS/Chromium",
-             "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
+    # headless shells first (made for this, no profile/first-run issues), then installed browsers
+    cands = [os.environ.get("AMG_BROWSER_EXECUTABLE")]
     cands += sorted(glob.glob(os.path.expanduser("~/.cache/hyperframes/**/chrome-headless-shell"), recursive=True))
-    cands += sorted(glob.glob(os.path.expanduser("~/.cache/hyperframes/**/Google Chrome for Testing"), recursive=True))
     cands += sorted(glob.glob(os.path.expanduser("~/Library/Caches/remotion/**/chrome-headless-shell"), recursive=True))
+    cands += sorted(glob.glob(os.path.expanduser("~/.cache/hyperframes/**/Google Chrome for Testing"), recursive=True))
+    cands += ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+              "/Applications/Chromium.app/Contents/MacOS/Chromium",
+              "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
     return next((c for c in cands if c and os.path.isfile(c) and os.access(c, os.X_OK)), None)
 
 
@@ -99,9 +100,18 @@ def _screenshot(url: str, out: str) -> bool:
     b = _browser()
     if not b:
         return False
-    r = subprocess.run([b, "--headless=new", "--hide-scrollbars", "--disable-gpu", "--window-size=1280,2000",
-                        f"--screenshot={out}", "--virtual-time-budget=6000", url],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    import tempfile
+    prof = tempfile.mkdtemp(prefix="amg_chrome_")  # own profile: never touches the user's Chrome
+    try:
+        r = subprocess.run([b, "--headless=new", "--hide-scrollbars", "--disable-gpu", "--window-size=1280,2000",
+                            "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+                            f"--user-data-dir={prof}", f"--screenshot={out}", "--virtual-time-budget=6000", url],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=40)
+    except Exception:  # hung or crashed browser: go on without a screenshot
+        return False
+    finally:
+        import shutil
+        shutil.rmtree(prof, ignore_errors=True)
     return r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 2000
 
 

@@ -221,7 +221,7 @@ def start_render_all():
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.7"
+    server_version = "ResolveMotion/0.0.8"
 
     def log_message(self, *a):  # quiet
         pass
@@ -501,6 +501,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"kit": kit, "notes": notes})
             except (KeyError, ValueError) as e:
                 return self._json({"error": str(e)}, 400)
+            except Exception as e:
+                return self._json({"error": f"Couldn't read the brand: {e}"[:300]}, 500)
         if u.path == "/api/brand":
             try:
                 kit = bk.save(rb.WORK_DIR, data["name"], data.get("settings", {}), data.get("base"))
