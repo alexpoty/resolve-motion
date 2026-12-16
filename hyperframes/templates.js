@@ -37,7 +37,10 @@
   const AFONT = TH.accentFont ? `font-family:'${TH.accentFont}','Instrument Serif',Georgia,serif;font-weight:400;${TH.accentItalic ? "font-style:italic;" : ""}` : "";
   const CASE = (t) => TH.caps ? t.toUpperCase() : (K.text.case === "upper" ? t.toUpperCase() : K.text.case === "lower" ? t.toLowerCase() : t);
   const BASE = (P.sizePx || K.text.size_px || 64) * s * (TH.sizeScale || 1);
-  const SHADOW = `0 ${4 * s}px ${18 * s}px rgba(0,0,0,${0.3 + TH.shadow * 0.5}),0 0 ${2 * s}px rgba(0,0,0,.5)`;
+  // legibility on bright backgrounds: soft dark halo hugging the letters + drop shadow
+  const SHADOW = `0 0 ${2 * s}px rgba(0,0,0,.65),0 0 ${10 * s}px rgba(0,0,0,.5),0 ${4 * s}px ${22 * s}px rgba(0,0,0,${0.35 + TH.shadow * 0.5})`;
+  // colored text without a box (light accents vanish on white walls): stronger halo
+  const CSHADOW = `0 0 ${2 * s}px rgba(0,0,0,.8),0 0 ${8 * s}px rgba(0,0,0,.7),0 0 ${26 * s}px rgba(0,0,0,.45),0 ${4 * s}px ${20 * s}px rgba(0,0,0,.5)`;
   const SP = (d) => d / (TH.speed || 1);
   const boxText = TH.boxTextColor || (lum(TH.boxColor) > 0.6 ? "#16161a" : "#ffffff");
   const boxCss = (rad) => `background:${rgba(TH.boxColor, TH.boxOpacity)};border-radius:${rad}px;color:${boxText};
@@ -86,7 +89,7 @@
         tl.to(b, { color: ACC, duration: 0.4, ease: "power2.out" }, t);
       } else {
         h.style.padding = "0";
-        tl.to(b, { color: ACC, textShadow: TH.glow ? `0 0 ${30 * s}px ${rgba(ACC, TH.glow)}` : "none", duration: SP(0.4), ease: "power2.out" }, t);
+        tl.to(b, { color: ACC, textShadow: CSHADOW, duration: SP(0.4), ease: "power2.out" }, t);
       }
     });
   }
@@ -177,13 +180,13 @@
 
   // ----------------------------------------------------------------- Headline
   B.Headline = () => {
-    const lead = (P.leadSize ? P.leadSize * s : BASE * 0.62);
+    const lead = Math.max(P.leadSize ? P.leadSize * s : BASE * 0.78, 56 * s);
     const serifKey = !!AFONT;
     const kw = serifKey ? esc(P.keyword) : CASE(esc(P.keyword));
     const key = Math.min(lead * (P.keyScale || (serifKey ? 4.6 : 3.4)), (W * 0.88) / Math.max(1, kw.length * (serifKey ? 0.46 : 0.58)));
     const keyStyle = serifKey
-      ? `${AFONT}background:linear-gradient(180deg,#ffffff 10%,${ACC} 95%);-webkit-background-clip:text;background-clip:text;color:transparent;${TH.glow ? `filter:drop-shadow(0 0 ${28 * s}px ${rgba(ACC, TH.glow)})` : ""}`
-      : `${SANS}font-weight:800;color:${P.keyColor || ACC};letter-spacing:-0.035em;text-shadow:${SHADOW}`;
+      ? `${AFONT}color:${P.keyColor || ACC};text-shadow:${CSHADOW}`
+      : `${SANS}font-weight:800;color:${P.keyColor || ACC};letter-spacing:-0.035em;text-shadow:${CSHADOW}`;
     const wrap = el(`<div class="abs" style="left:0;right:0;${posY(P.y ?? 0.78)}text-align:center">
       <div class="lead" style="${SANS}font-size:${lead}px;color:${TH.plainColor};text-shadow:${SHADOW};
         ${TH.caps ? "letter-spacing:0.06em" : "letter-spacing:-0.01em"}">${words(P.lead)}</div>
@@ -255,7 +258,7 @@
       const ws = n.querySelectorAll(".w");
       const per = Math.max(0.05, (c.end - c.start) / Math.max(1, ws.length));
       if (P.karaoke !== false && TH.enter !== "typewriter") {  // words light up as they are spoken
-        ws.forEach((w, i) => tl.fromTo(w, { opacity: 0.35 }, { opacity: 1, duration: 0.12, ease: "power1.out" }, c.start + i * per));
+        ws.forEach((w, i) => tl.fromTo(w, { opacity: 0.72 }, { opacity: 1, duration: 0.12, ease: "power1.out" }, c.start + i * per));
         tl.fromTo(n.querySelector(".sb"), { scale: 0.94, opacity: 0 }, { scale: 1, opacity: 1, duration: SP(0.22), ease: "expo.out" }, c.start);
       } else enter(ws, c.start, per);
       highlight(n, c.start + 0.1);
