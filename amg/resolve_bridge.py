@@ -189,7 +189,7 @@ def item_times(it) -> tuple[float, float]:
 
 # --------------------------------------------------------------------- audio
 def sound_signature() -> str:
-    """Changes when audio clips on the timeline are added, moved, trimmed or muted with their track."""
+    """Changes when audio clips on the timeline are added, moved, trimmed, replaced or muted with their track."""
     import hashlib
     tl = timeline()
     parts = []
@@ -203,7 +203,12 @@ def sound_signature() -> str:
                 off = it.GetLeftOffset()
             except Exception:
                 off = None
-            parts.append((i, on, it.GetName(), it.GetStart(), it.GetEnd(), off))
+            src = clip_path(it)  # replaced or relinked audio keeps its name and timing
+            try:
+                made = int(os.path.getmtime(src)) if src else None
+            except OSError:
+                made = None
+            parts.append((i, on, it.GetName(), it.GetStart(), it.GetEnd(), off, src, made))
     return hashlib.sha1(repr(parts).encode()).hexdigest()[:16]
 
 

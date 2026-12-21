@@ -574,6 +574,8 @@ def render_clean_proxy(out_dir: str) -> tuple[str, bool]:
                    "clips": [{"item": p.get("item"), "file": p["file"]} for p, _ in clips]}, fh, ensure_ascii=False)
     try:
         hidden = all([bool(it.SetClipEnabled(False)) for _, it in clips])
+        if not hidden:  # all or nothing: the player draws either every graphic or none
+            restore_muted()
         return rb.render_timeline_proxy(out_dir), not hidden
     finally:
         restore_muted()

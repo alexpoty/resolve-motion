@@ -803,6 +803,10 @@ def test_preview_video_hides_own_graphics():
         seen = []
         rb.render_timeline_proxy = lambda d: seen.append(clip.on) or "/x.mp4"
         assert srv.render_clean_proxy("/tmp") == ("/x.mp4", False) and seen == [False] and clip.on
+        srv.eg_caption("two", 3, 4); srv.render_drafts()  # only one of two clips can be hidden: none is
+        second = next(x for t in tl.tracks["video"] for x in t if x.s == 86400 + 75)
+        second.SetClipEnabled = lambda v: False
+        assert srv.render_clean_proxy("/tmp") == ("/x.mp4", True) and seen[-1] is True and clip.on
         def boom(d): raise rb.ResolveError("render failed")
         rb.render_timeline_proxy = boom
         try:
@@ -826,7 +830,9 @@ def test_saved_transcript_is_reused():
         assert not srv.transcribe_words().get("saved") and srv.transcribe_words()["saved"] and len(runs) == 1
         tl.tracks["audio"][0][0].e -= 25  # cut changed
         assert not srv.transcribe_words().get("saved") and len(runs) == 2
-        projects.create(tempfile.mkdtemp()); srv.transcribe_words(); assert len(runs) == 3  # other project
+        tl.tracks["audio"][0][0].mp = FakeMPItem("/other_take.wav")  # same name and timing, another recording
+        assert not srv.transcribe_words().get("saved") and len(runs) == 3
+        projects.create(tempfile.mkdtemp()); srv.transcribe_words(); assert len(runs) == 4  # other project
     finally:
         transcribe.words, rb.render_timeline_audio = orig
         restore()
