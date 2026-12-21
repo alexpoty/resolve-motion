@@ -23,6 +23,7 @@ from . import references as refs_lib
 from . import drafts
 from . import brand as bk
 from . import engines
+from . import projects
 from . import resolve_bridge as rb
 
 PORT = 47821
@@ -57,7 +58,7 @@ def save_settings(new: dict) -> dict:
     return s
 
 
-def pick_folder(current: str = "") -> dict:
+def pick_folder(current: str = "", prompt: str = "Choose a folder") -> dict:
     """Native macOS folder chooser (the server runs on the user's Mac)."""
     import subprocess
     import sys
@@ -65,9 +66,9 @@ def pick_folder(current: str = "") -> dict:
         return {"error": "The folder picker works on macOS only; type the path instead."}
     start = os.path.expanduser(current) if current and os.path.isdir(os.path.expanduser(current)) \
         else os.path.expanduser("~/Movies")
-    script = (f'POSIX path of (choose folder with prompt "Where to save graphics and images" '
-              f'default location (POSIX file "{start}"))')
-    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+    script = ('on run argv\nPOSIX path of (choose folder with prompt (item 1 of argv) '
+              'default location (POSIX file (item 2 of argv)))\nend run')
+    r = subprocess.run(["osascript", "-e", script, prompt, start], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     path = r.stdout.strip().rstrip("/")
     if r.returncode != 0 or not path:
         return {"cancelled": True}
@@ -115,23 +116,39 @@ class Session:
             else:
                 self.engine = engines.SubscriptionEngine(rb.WORK_DIR, model=s["model_subscription"] or None)
             self.engine_key = key
+            self.attach_project()
         return self.engine
 
-    def start(self, message: str, refs: list) -> str:
+    def attach_project(self):
+        """Continue the open project's conversation in the engine."""
+        if self.engine is None:
+            return
+        p = projects.active() or {}
+        same = p.get("session_engine") in (None, self.engine.name)
+        self.engine.restore(p.get("session_id") if same else None, "" if p.get("missing") else projects.chat_recap())
+
+    def start(self, message: str, refs: list, shown: str | None = None) -> str:
         job = uuid.uuid4().hex[:10]
         q: queue.Queue = queue.Queue()
         self.jobs[job] = q
 
+        self.busy = True  # before the thread starts: the project can't be switched under a request
+
         def work():
             with self.lock:
-                self.busy = True
                 try:
                     s = load_settings()
                     if s.get("image_dirs"):
                         os.environ["AMG_IMAGE_DIRS"] = s["image_dirs"]
                     eng = self.get_engine(s)
+                    projects.chat_add("me", shown or message)
                     for ev in eng.run(message, refs):
+                        if ev.get("type") == "text":
+                            projects.chat_add("ai", ev["text"])
+                        elif ev.get("type") == "error" or ev.get("error") is True and ev.get("text"):
+                            projects.chat_add("error", ev.get("text", ""))
                         q.put(ev)
+                    projects.update(session_id=getattr(eng, "session_id", None), session_engine=getattr(eng, "name", None))
                 except Exception as e:
                     q.put({"type": "error", "text": f"{type(e).__name__}: {e}"})
                 finally:
@@ -171,19 +188,64 @@ def current_proxy():
     return None
 
 
+def save_thumb(video: str) -> None:
+    """Frame for the project card."""
+    from .audio import ffmpeg_exe
+    out = os.path.join(rb.project_paths()["previews"], "thumb.jpg")
+    subprocess.run([ffmpeg_exe(), "-v", "error", "-y", "-ss", "1", "-i", video, "-frames:v", "1",
+                    "-vf", "scale=320:-2", "-q:v", "4", out], check=True, timeout=60)
+
+
+def switch_project(change):
+    """Run a function that changes which project is open, then load that project's client, look and chat."""
+    if SESSION.busy or RENDER["running"] or PROXY["running"]:
+        raise projects.ProjectError("Motion is still working on the current project. Wait for it to finish or stop it.")
+    p = change()
+    p = projects.active()
+    if p and not p.get("missing"):
+        if p.get("client") is None:  # new or older project: starts with what is selected now
+            projects.update(client=bk.active_name(rb.WORK_DIR))
+        else:
+            try:
+                bk.activate(rb.WORK_DIR, p["client"])
+            except KeyError:
+                bk.activate(rb.WORK_DIR, bk.DEFAULT["name"])
+                projects.update(client=bk.DEFAULT["name"])
+        if p.get("look"):
+            save_settings({"look": p["look"]})
+        else:
+            projects.update(look=load_settings()["look"])
+        try:
+            from . import server as srv
+            if projects.target_state()["ok"]:
+                srv.restore_muted()
+        except Exception:
+            pass
+    PROXY.update(path=None, error=None, timeline=None)
+    RENDER.update(results=[], done=0, total=0)
+    SESSION.attach_project()
+    return projects.active()
+
+
 def start_proxy():
     if PROXY["running"]:
         return False
 
+    PROXY.update(running=True, error=None)
+
     def work():
-        PROXY.update(running=True, error=None)
         try:
             d = _proxy_dir()
             old = current_proxy()
-            path = rb.render_timeline_proxy(d)
+            from . import server as srv
+            path, burnt = srv.render_clean_proxy(d)
             tl = rb.timeline().GetName()
             with open(os.path.join(d, "proxy.json"), "w", encoding="utf-8") as fh:
-                json.dump({"timeline": tl, "path": path, "made": time.strftime("%H:%M")}, fh)
+                json.dump({"timeline": tl, "path": path, "made": time.strftime("%H:%M"), "graphics": burnt}, fh)
+            try:
+                save_thumb(path)
+            except Exception:
+                pass
             if old and old["path"] != path and os.path.exists(old["path"]):
                 os.unlink(old["path"])
             PROXY.update(path=path, timeline=tl)
@@ -207,12 +269,11 @@ def start_render_all():
     def prog(i, n, d):
         RENDER.update(done=i, total=n, current=(d or {}).get("template"))
 
+    RENDER.update(running=True, done=0, total=0, current=None, results=[])
+
     def work():
-        RENDER.update(running=True, done=0, total=0, current=None, results=[])
         try:
-            RENDER["results"] = drafts.render_all(
-                lambda d: srv.render_and_place(d["template"], d["props"], d["t0"], d["t1"], d["track"],
-                                               d["brand"], d["engine"]), prog)
+            RENDER["results"] = srv.render_all_graphics(prog)
         except Exception as e:
             RENDER["results"] = [{"error": str(e)}]
         finally:
@@ -221,8 +282,15 @@ def start_render_all():
     return True
 
 
+# answers while no project is open
+NEEDS_PROJECT = {"/api/proxy": {"proxy": None, "running": False, "error": None, "size": [1080, 1920], "fps": 30.0},
+                 "/api/drafts": {"drafts": [], "render": {}, "editable": {}}, "/api/refs": {"refs": []},
+                 "/api/media": {"error": "no project"}, "/api/file": {"error": "no project"}}
+NO_PROJECT_POST = ("/api/upload", "/api/chat", "/api/ref_", "/api/draft", "/api/proxy_render")
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.9"
+    server_version = "ResolveMotion/0.0.10"
 
     def log_message(self, *a):  # quiet
         pass
@@ -278,7 +346,30 @@ class Handler(BaseHTTPRequestHandler):
                 st["resolve"] = rb.status()
             except Exception as e:
                 st["resolve"] = {"error": str(e)}
+            p = projects.active()
+            st["project"] = {k: p.get(k) for k in ("id", "name", "folder", "client", "missing")} if p else None
+            st["target"] = projects.target_state()
             return self._json(st)
+        if u.path == "/api/projects":
+            sug = {}
+            try:
+                sug = {"name": rb.timeline().GetName(), "resolve_project": rb.project().GetName()}
+            except Exception:
+                pass
+            return self._json({"projects": projects.listing(), "suggested": sug,
+                               "clients": [n for n in bk.list_brands(rb.WORK_DIR) if bk.is_saved(rb.WORK_DIR, n)]})
+        if u.path == "/api/project_thumb":
+            f = projects.thumb(parse_qs(u.query).get("id", [""])[0])
+            if not f:
+                return self._json({"error": "no picture"}, 404)
+            return self._file(f, MIME[os.path.splitext(f)[1].lower()])
+        if u.path == "/api/chat_log":
+            try:
+                return self._json({"chat": projects.chat()})
+            except projects.ProjectError as e:
+                return self._json({"chat": [], "error": str(e)})
+        if not projects.active() and (u.path in NEEDS_PROJECT or u.path.startswith("/live/")):
+            return self._json(NEEDS_PROJECT.get(u.path, {"error": "no project"}))  # nothing is created on disk
         if u.path == "/api/brand":
             name = parse_qs(u.query).get("name", [None])[0]
             try:
@@ -287,6 +378,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(e)}, 404)
         if u.path == "/api/proxy":
             m = None
+            try:  # follow clips moved or deleted in Resolve since the last look
+                from . import server as srv
+                if not RENDER["running"] and not PROXY["running"] and projects.target_state()["ok"]:
+                    srv.sync_placed()
+            except Exception:
+                pass
             try:
                 m = current_proxy()
             except Exception:
@@ -316,7 +413,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(f, MIME.get(os.path.splitext(f)[1].lower(), "application/octet-stream"))
         if u.path == "/api/drafts":
             try:
-                items = drafts.load()
+                items = drafts.with_state()
             except Exception as e:
                 items = []
             return self._json({"drafts": items, "render": RENDER, "editable": drafts.EDITABLE})
@@ -412,6 +509,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._local_only():
             return
         u = urlparse(self.path)
+        if u.path.startswith(NO_PROJECT_POST):
+            try:
+                if not projects.folder_of_active():
+                    raise projects.ProjectError("Create or open a project first")
+            except projects.ProjectError as e:
+                self._body()
+                return self._json({"error": str(e)}, 400)
         if u.path == "/api/upload":
             return self._upload(u)
         try:
@@ -421,7 +525,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/chat":
             if SESSION.busy:
                 return self._json({"error": "Still working on the previous request"}, 409)
-            msg = (data.get("message") or "").strip()
+            msg = shown = (data.get("message") or "").strip()
+            names = []
             refs, links, imgs = [], [], []
             for rid in data.get("refs", []):
                 r = refs_lib.get(rid)
@@ -444,6 +549,7 @@ class Handler(BaseHTTPRequestHandler):
                     refs.append(r["preview"])
                 if r.get("url"):
                     links.append(r["url"])
+                names.append(r.get("name") or r.get("url") or "reference")
             if links:
                 msg += "\n\nReference links: " + ", ".join(links)
             if imgs:
@@ -453,7 +559,8 @@ class Handler(BaseHTTPRequestHandler):
                         "any placeholder/icon draft there (delete_draft). Say what went where.")
             if not msg and not refs:
                 return self._json({"error": "empty"}, 400)
-            return self._json({"job": SESSION.start(msg or "Study the attached references and build a brand kit.", refs)})
+            return self._json({"job": SESSION.start(msg or "Study the attached references and build a brand kit.", refs,
+                                                    shown + (f"\n📎 {', '.join(names)}" if names else ""))})
         if u.path == "/api/cancel":
             if SESSION.engine:
                 SESSION.engine.cancel()
@@ -461,6 +568,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/new_chat":
             if SESSION.engine:
                 SESSION.engine.reset()
+            projects.chat_new()
             return self._json({"ok": True})
         if u.path == "/api/draft_update":
             try:
@@ -469,10 +577,20 @@ class Handler(BaseHTTPRequestHandler):
             except KeyError:
                 return self._json({"error": "Draft not found"}, 404)
         if u.path == "/api/draft_delete":
-            return self._json({"ok": drafts.remove(data.get("id", ""))})
+            from . import server as srv
+            try:
+                return self._json({"ok": srv.remove_graphic(data.get("id", ""))})
+            except rb.ResolveError as e:
+                return self._json({"error": str(e)}, 400)
+        if u.path == "/api/draft_restore":  # its clip was deleted in Resolve: make it a draft again
+            drafts.patch(data.get("id", ""), placed=None, removed=None)
+            return self._json({"ok": True})
+        if u.path.startswith("/api/project_"):
+            return self._project(u.path[len("/api/project_"):], data)
         if u.path == "/api/drafts_look":
             look = data.get("look") if data.get("look") in ("clean", "trend", "reel") else "clean"
             save_settings({"look": look})
+            projects.update(look=look)
             reel = None
             if look == "reel":
                 try:
@@ -497,15 +615,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": refs_lib.remove(data.get("id", ""))})
         if u.path == "/api/open_folder":
             which = data.get("which", "root")
-            paths = rb.project_paths()
+            try:
+                paths = {"save": rb.save_root()} if which == "save" else rb.project_paths(create=False)
+            except rb.ResolveError as e:
+                return self._json({"error": str(e)}, 400)
             if which in paths and sys.platform == "darwin":
                 subprocess.Popen(["open", paths[which]])
             return self._json({"path": paths.get(which)})
         if u.path == "/api/pick_folder":
-            return self._json(pick_folder(data.get("current", "")))
+            return self._json(pick_folder(data.get("current", ""), data.get("prompt") or "Choose a folder"))
         if u.path == "/api/settings":
             if data.get("api_key", "").startswith("••••"):
                 data.pop("api_key")
+            if data.get("look"):
+                projects.update(look=data["look"])
             return self._json({"settings": public_settings(save_settings(data))})
         if u.path == "/api/brand_from_links":
             from . import brand_links as bl
@@ -517,6 +640,7 @@ class Handler(BaseHTTPRequestHandler):
                 settings["sources"] = {"site": data.get("site", ""), "instagram": data.get("instagram", "")}
                 kit = bk.save(rb.WORK_DIR, data["name"], settings, data.get("base"))
                 bk.activate(rb.WORK_DIR, data["name"])
+                projects.update(client=data["name"])
                 return self._json({"kit": kit, "notes": notes})
             except (KeyError, ValueError) as e:
                 return self._json({"error": str(e)}, 400)
@@ -527,22 +651,62 @@ class Handler(BaseHTTPRequestHandler):
                 kit = bk.save(rb.WORK_DIR, data["name"], data.get("settings", {}), data.get("base"))
                 if data.get("activate", True):
                     bk.activate(rb.WORK_DIR, data["name"])
+                    projects.update(client=data["name"])
                 return self._json({"kit": kit})
             except (KeyError, ValueError) as e:
                 return self._json({"error": str(e)}, 400)
         if u.path == "/api/brand_delete":
-            return self._json({"ok": bk.delete(rb.WORK_DIR, data.get("name", ""))})
+            ok = bk.delete(rb.WORK_DIR, data.get("name", ""))
+            if ok:
+                projects.rename_client(data["name"], bk.DEFAULT["name"])
+            return self._json({"ok": ok})
         if u.path == "/api/brand_rename":
             try:
-                return self._json({"kit": bk.rename(rb.WORK_DIR, data["old"], data["new"])})
+                kit = bk.rename(rb.WORK_DIR, data["old"], data["new"])
+                projects.rename_client(data["old"], kit["name"])
+                return self._json({"kit": kit})
             except (KeyError, ValueError) as e:
                 return self._json({"error": str(e)}, 400)
         if u.path == "/api/brand/use":
             try:
-                return self._json({"kit": bk.activate(rb.WORK_DIR, data["name"])})
+                kit = bk.activate(rb.WORK_DIR, data["name"])
+                projects.update(client=data["name"])
+                return self._json({"kit": kit})
             except KeyError as e:
                 return self._json({"error": str(e)}, 404)
         self._json({"error": "not found"}, 404)
+
+    def _project(self, what, data):
+        try:
+            if what == "create":
+                folder = data.get("folder", "")
+                if folder and projects.exists_in(folder):
+                    return self._json({"exists": True, "folder": folder})
+                p = switch_project(lambda: projects.create(folder, data.get("name", ""), data.get("client") or None))
+            elif what == "open":
+                p = switch_project(lambda: projects.open_folder(data["folder"]) if data.get("folder")
+                                   else projects.open_project(data.get("id", "")))
+            elif what == "duplicate":
+                p = switch_project(lambda: projects.duplicate(data.get("id", ""), data.get("folder", ""), data.get("name", "")))
+            elif what == "remove":
+                cur = projects.active()
+                if cur and cur["id"] == data.get("id"):
+                    switch_project(lambda: projects.remove(data["id"]))
+                else:
+                    projects.remove(data.get("id", ""))
+                p = projects.active()
+            elif what == "link":
+                p = projects.link_current()
+            elif what == "switch":
+                projects.switch_to_timeline()
+                p = projects.active()
+            else:
+                return self._json({"error": "not found"}, 404)
+            return self._json({"project": p})
+        except rb.ResolveError as e:
+            return self._json({"error": str(e)}, 400)
+        except OSError as e:
+            return self._json({"error": f"Could not save the project: {e}"}, 400)
 
     def _upload(self, u):
         name = os.path.basename(parse_qs(u.query).get("name", ["ref"])[0])

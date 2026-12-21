@@ -32,6 +32,12 @@ def lua_parse(text):
     tbl = L.eval("(function() return " + text + " end)()")
     return tbl
 
+def _wipe():
+    """Empty graphics list, rendered ones included."""
+    from amg import drafts
+    for d in drafts.load(): drafts.remove(d["id"])
+
+
 def _final_mode():
     from amg import server as srv
     orig = srv._panel_setting
@@ -101,7 +107,13 @@ class FakeComp:
     def FindTool(self, n): return object() if n in self.tools else None
 
 class FakeItem:
-    def __init__(self, name, start, end): self.name, self.s, self.e, self.comps = name, start, end, []
+    def __init__(self, name, start, end, mp=None):
+        self.name, self.s, self.e, self.comps, self.mp, self.on = name, start, end, [], mp, True
+        self.uid = f"it{id(self)}"
+    def GetUniqueId(self): return self.uid
+    def GetMediaPoolItem(self): return self.mp
+    def GetClipEnabled(self): return self.on
+    def SetClipEnabled(self, v): self.on = v; return True
     def GetName(self): return self.name
     def GetStart(self): return self.s
     def GetEnd(self): return self.e
@@ -116,13 +128,19 @@ class FakeMPItem:
 
 class FakeFolder:
     def __init__(self, n): self.n, self.subs, self.clips = n, [], []
+    def GetUniqueId(self): return f"bin{id(self)}"
     def GetName(self): return self.n
     def GetSubFolderList(self): return self.subs
     def GetClipList(self): return self.clips
 
 class FakeTL:
     def __init__(self): self.tracks = {"video": [[FakeItem("shot.mov", 86400, 86400 + 250)]], "audio": [[]], "subtitle": []}
-    def GetName(self): return "TL"
+    name = "TL"
+    def GetName(self): return self.name
+    def GetUniqueId(self): return f"tl{id(self)}"
+    def DeleteClips(self, its, ripple=False):
+        for t in self.tracks["video"]: t[:] = [x for x in t if x not in its]
+        return True
     def GetSetting(self, k): return "25"
     def GetStartFrame(self): return 86400
     def GetEndFrame(self): return 86400 + 300
@@ -136,18 +154,25 @@ class FakeMP:
     def GetRootFolder(self): return self.root
     def AddSubFolder(self, parent, n): f = FakeFolder(n); parent.subs.append(f); return f
     def SetCurrentFolder(self, f): self.cur = f; return True
+    def GetCurrentFolder(self): return self.cur or self.root
     def ImportMedia(self, paths):
         items = [FakeMPItem(p) for p in paths]; self.cur.clips += items; return items
     def AppendToTimeline(self, infos):
         out = []
         for i in infos:
-            it = FakeItem(i["mediaPoolItem"].GetName(), i["recordFrame"], i["recordFrame"] + i["endFrame"] - i["startFrame"] + 1)
+            it = FakeItem(i["mediaPoolItem"].GetName(), i["recordFrame"], i["recordFrame"] + i["endFrame"] - i["startFrame"] + 1,
+                          i["mediaPoolItem"])
             self.tl.tracks["video"][i["trackIndex"] - 1].append(it); out.append(it)
         return out
 
 class FakeProject:
-    def __init__(self): self.tl = FakeTL(); self.mp = FakeMP(self.tl)
-    def GetName(self): return "Proj"
+    def __init__(self): self.tl = FakeTL(); self.mp = FakeMP(self.tl); self.tls = [self.tl]
+    name = "Proj"
+    def GetName(self): return self.name
+    def GetUniqueId(self): return f"pr{id(self)}"
+    def GetTimelineCount(self): return len(self.tls)
+    def GetTimelineByIndex(self, i): return self.tls[i - 1]
+    def SetCurrentTimeline(self, t): self.tl = self.mp.tl = t; return True
     def GetCurrentTimeline(self): return self.tl
     def GetMediaPool(self): return self.mp
     def GetSetting(self, k): return {"timelineResolutionWidth": "1920", "timelineResolutionHeight": "1080"}.get(k, "25")
@@ -358,6 +383,16 @@ def test_panel_server_endpoints():
         r = urllib.request.urlopen(urllib.request.Request(base + path, data=body, method="POST" if body is not None else "GET"))
         return r.read().decode()
     assert "Resolve Motion" in req("/")
+    # nothing works, and nothing is written, before a project is open
+    assert json.loads(req("/api/drafts"))["drafts"] == []
+    try:
+        req("/api/chat", {"message": "x"}); assert False
+    except urllib.error.HTTPError as e:
+        assert "project" in e.read().decode()
+    mine = tempfile.mkdtemp()
+    pr = json.loads(req("/api/project_create", {"folder": mine, "name": "Panel"}))["project"]
+    assert pr["name"] == "Panel" and pr["folder"] == mine
+    assert json.loads(req("/api/project_create", {"folder": mine}))["exists"]
     st = json.loads(req("/api/status")); assert st["resolve"]["fps"] == 25.0
     # image upload
     png = rb._transparent_png(8, 8)
@@ -384,6 +419,13 @@ def test_panel_server_endpoints():
     job = json.loads(req("/api/chat", {"message": "тест", "refs": [up["id"], "/etc/passwd"]}))["job"]
     stream = urllib.request.urlopen(base + "/api/stream?job=" + job).read().decode()
     assert "эхо: тест" in stream and "Images the user attached" in stream and '"end"' in stream
+    log = json.loads(req("/api/chat_log"))["chat"]
+    assert log[0]["role"] == "me" and log[0]["text"].startswith("тест\n📎") and log[1]["text"].startswith("эхо")
+    assert json.loads(req("/api/status"))["project"]["name"] == "Panel"
+    assert [p["active"] for p in json.loads(req("/api/projects"))["projects"] if p["id"] == pr["id"]] == [True]
+    json.loads(req("/api/project_remove", {"id": pr["id"]}))
+    assert json.loads(req("/api/status"))["project"] is None and os.path.exists(os.path.join(mine, "references"))
+    del ps.SESSION.get_engine
     srv.shutdown()
 
 
@@ -482,7 +524,7 @@ def test_drafts_preview_flow():
     o = (hfr.render_still, hfr.render_clip, rr.render_still, rr.render_clip)
     hfr.render_still, hfr.render_clip, rr.render_still, rr.render_clip = fake_still, fake_clip, fake_still, fake_clip
     try:
-        drafts.clear()
+        _wipe()
         a = srv.eg_caption("hello world", 1, 3)
         b = srv.eg_stack("top", "bottom", 4, 6)
         assert a.get("draft") and b.get("draft") and not clips, (a, b)
@@ -492,7 +534,8 @@ def test_drafts_preview_flow():
         assert stills[-1][1]["text"] == "changed"
         srv.delete_draft(b["draft"])
         r = srv.render_drafts()["results"]
-        assert len(r) == 1 and r[0]["ok"] and clips == ["Caption"] and not drafts.load()
+        assert len(r) == 1 and r[0]["ok"] and clips == ["Caption"]
+        assert [d["state"] for d in drafts.with_state()] == ["rendered"] and drafts.clear() == 0
     finally:
         hfr.render_still, hfr.render_clip, rr.render_still, rr.render_clip = o
         srv._panel_setting = orig
@@ -512,7 +555,7 @@ def test_reel_layout_subtitles():
     o = (hfr.render_still, rr.render_still)
     hfr.render_still = rr.render_still = fake_still
     try:
-        drafts.clear()
+        _wipe()
         srv.set_face_zone(0.75, 0.95)
         a = srv.eg_caption("hello world", 1, 3)
         b = srv.eg_stack("top", "bottom", 2, 4)
@@ -534,4 +577,256 @@ def test_reel_layout_subtitles():
     finally:
         hfr.render_still, rr.render_still = o
         srv._panel_setting, srv._set_panel_setting = orig
-        drafts.clear()
+        _wipe()
+
+
+# ----------------------------------------------------------------- projects
+def _fakes():
+    """Fake renderers writing small files; returns (rendered templates, restore function)."""
+    from amg import hyperframes_render as hfr, remotion_render as rr, server as srv
+    done = []
+    def still(template, props, kit, w, h, *a):
+        from PIL import Image; Image.new("RGBA", (w, h), (0, 0, 0, 0)).save(a[-1]); return a[-1]
+    def clip(template, props, kit, w, h, fps, dur, out, timeout=900):
+        done.append(props.get("text")); open(out, "wb").write(b"m"); return out
+    old = (hfr.render_still, hfr.render_clip, rr.render_still, rr.render_clip, srv._panel_setting)
+    hfr.render_still = rr.render_still = still
+    hfr.render_clip = rr.render_clip = clip
+    srv._panel_setting = lambda k, d: d
+    def restore():
+        hfr.render_still, hfr.render_clip, rr.render_still, rr.render_clip, srv._panel_setting = old
+        from amg import projects
+        cur = projects.active()
+        if cur: projects.remove(cur["id"])
+    return done, restore
+
+
+def test_project_folder_is_used_directly():
+    from amg import projects, resolve_bridge as rb, server as srv
+    rb._resolve = FakeResolve(); rb._resolve.p.name = "#46_ BrandonHibbs_EliteHP_2026"
+    _, restore = _fakes()
+    try:
+        d = os.path.join(tempfile.mkdtemp(), "14-01-2027"); os.makedirs(d)
+        p = projects.create(d)
+        assert p["name"] == "TL" and rb.project_paths()["root"] == d
+        a = srv.eg_caption("hi", 1, 2); r = srv.render_drafts()["results"][0]
+        assert a["draft"] and os.path.dirname(r["file"]) == os.path.join(d, "renders"), r
+        assert sorted(os.listdir(d)) == [".motion", "assets", "references", "renders"]
+        for bad in ("", "/", "~", rb.WORK_DIR, d):
+            try:
+                projects.create(bad); assert False, bad
+            except projects.ProjectError:
+                pass
+        # the folder disappears (disk unplugged): an error, not files somewhere else
+        os.rename(d, d + "_moved")
+        assert "not found" in srv.project_folder()["error"] and not os.path.exists(d)
+        # opened from its new place: same project, paths follow
+        q = projects.open_folder(d + "_moved")
+        assert q["id"] == p["id"] and len(projects.known_folders()) == len(set(projects.known_folders()))
+        ds = srv.list_drafts()["drafts"]
+        assert ds[0]["preview"].startswith(d + "_moved") and os.path.exists(ds[0]["preview"])
+    finally:
+        restore()
+
+
+def test_bin_named_after_timeline():
+    from amg import projects, resolve_bridge as rb
+    rb._resolve = FakeResolve(); mp = rb.project().GetMediaPool(); tl = rb.timeline()
+    _, restore = _fakes()
+    try:
+        projects.create(tempfile.mkdtemp())
+        tl.name = "Reel 1/2"
+        mine = mp.AddSubFolder(mp.root, "My footage"); mp.SetCurrentFolder(mine)
+        rb.import_media(["/a.mov"])
+        assert [f.n for f in mp.root.subs] == ["My footage", "Reel 1/2"] and mp.cur is mine
+        tl.name = "Reel final"  # renamed timeline: same bin
+        rb.import_media(["/b.mov"])
+        assert len(mp.root.subs) == 2 and len(mp.root.subs[1].clips) == 2
+        projects.remove(projects.active()["id"])
+        existing = mp.AddSubFolder(mp.root, "Reel final")
+        rb.import_media(["/c.mov"])
+        assert [c.p for c in existing.clips] == ["/c.mov"]
+    finally:
+        restore()
+
+
+def test_rendered_graphic_is_replaced_in_place():
+    from amg import projects, resolve_bridge as rb, server as srv, drafts
+    rb._resolve = FakeResolve(); tl = rb.timeline()
+    done, restore = _fakes()
+    video = lambda: [(i, x) for i, t in enumerate(tl.tracks["video"], 1) for x in t if x.name != "shot.mov"]
+    try:
+        projects.create(tempfile.mkdtemp())
+        did = srv.eg_caption("one", 1, 2)["draft"]
+        srv.render_drafts(); (track, clip), = video()
+        assert srv.render_drafts()["results"] == []
+        clip.s += 50; clip.e += 50  # moved by 2 s in Resolve: followed, no re-render
+        d, = srv.list_drafts()["drafts"]; assert (d["state"], d["t0"], d["t1"]) == ("rendered", 3.0, 4.0)
+        srv.update_draft(did, {"text": "two"})
+        assert srv.list_drafts()["drafts"][0]["state"] == "changed"
+        r, = srv.render_drafts()["results"]
+        (track2, new), = video()
+        assert r["replaced"] and done == ["one", "two"] and track2 == track and new is not clip and new.s == clip.s
+        # a failed placement puts the old clip back
+        srv.update_draft(did, {"text": "three"})
+        orig, calls = rb.place_clip, []
+        def flaky(*a, **k):
+            calls.append(a)
+            if len(calls) == 1: raise rb.ResolveError("locked")
+            return orig(*a, **k)
+        rb.place_clip = flaky
+        try:
+            assert "locked" in srv.render_drafts()["results"][0]["error"]
+        finally:
+            rb.place_clip = orig
+        (_, back), = video(); assert back.name == new.name and back.s == new.s
+        assert srv.list_drafts()["drafts"][0]["state"] == "changed"
+        # deleted in Resolve: stays in the list, not brought back by Render all
+        tl.DeleteClips([back]); assert srv.list_drafts()["drafts"][0]["state"] == "removed"
+        assert srv.render_drafts()["results"] == [] and not video()
+        drafts.patch(did, placed=None, removed=None)
+        srv.render_drafts(); assert len(video()) == 1
+        srv.delete_draft(did); assert not video() and not drafts.load()
+    finally:
+        restore()
+
+
+def test_wrong_timeline_is_never_touched():
+    from amg import projects, resolve_bridge as rb, server as srv
+    rb._resolve = FakeResolve(); p = rb.project(); first = p.tl
+    done, restore = _fakes()
+    try:
+        projects.create(tempfile.mkdtemp())
+        srv.eg_caption("one", 1, 2); srv.render_drafts()
+        other = FakeTL(); other.name = "Other"; p.tls.append(other); p.SetCurrentTimeline(other)
+        srv.update_draft(srv.list_drafts()["drafts"][0]["id"], {"text": "two"})
+        assert "belongs to timeline" in srv.render_drafts()["error"] and len(other.tracks["video"]) == 1
+        assert srv.resolve_status()["motion_project"]["matches"] is False
+        assert projects.switch_to_timeline() and p.tl is first and projects.target_state()["ok"]
+        p.SetCurrentTimeline(other); projects.link_current()  # "Use this timeline"
+        srv.render_drafts()
+        assert len(other.tracks["video"]) == 2 and len(first.tracks["video"]) == 2  # original clip untouched
+        first.name = "Renamed"; other.name = "Renamed too"; assert projects.target_state()["ok"]
+    finally:
+        restore()
+
+
+def test_footage_in_project_folder_is_not_ours():
+    from amg import projects, resolve_bridge as rb
+    rb._resolve = FakeResolve(); tl = rb.timeline()
+    _, restore = _fakes()
+    try:
+        d = tempfile.mkdtemp(); projects.create(d)
+        it = lambda *p: FakeItem("x", 86400, 86500, FakeMPItem(os.path.join(d, *p)))
+        assert not rb._is_ours(it("camera", "A001.mov")) and not rb._is_ours(it("renders", "final_v2.mov"))
+        assert rb._is_ours(it("renders", "Caption_1766350000000.mov")) and rb._is_ours(it("assets", "images", "a.png"))
+        tl.tracks["video"].append([it("camera", "A001.mov")])
+        assert rb.free_track(0, 1) == 3
+    finally:
+        restore()
+
+
+def test_legacy_and_duplicate():
+    from amg import projects, resolve_bridge as rb, server as srv, drafts
+    rb._resolve = FakeResolve()
+    _, restore = _fakes()
+    try:
+        a = srv.eg_caption("old", 1, 2)  # no project open: the pre-0.0.10 folder layout
+        old = rb.project_paths()["root"]; assert os.path.basename(old) == "Proj"
+        n = len(drafts.load())
+        leg = next(p for p in projects.listing() if p.get("legacy") and p["folder"] == old)
+        assert leg["graphics"] == n and leg["thumb"] and leg["name"] == "Proj"
+        p = projects.open_project(leg["id"])
+        assert p["previews"] == "previews" and len(drafts.load()) == n and projects.target_state()["ok"]
+        srv.render_drafts()
+        dst = tempfile.mkdtemp()
+        q = projects.duplicate(p["id"], dst, "Copy")
+        ds = drafts.with_state()
+        assert q["name"] == "Copy" and len(ds) == n and {d["state"] for d in ds} == {"draft"}
+        mine = next(d for d in ds if d["id"] == a["draft"])
+        assert mine["preview"].startswith(os.path.join(dst, ".motion", "previews")) and os.path.exists(mine["preview"])
+        assert os.listdir(os.path.join(dst, "renders")) == []
+        projects.remove(p["id"]); assert os.path.exists(old)
+        assert all(x["folder"] != old for x in projects.listing())
+    finally:
+        restore()
+
+
+def test_chat_is_restored_with_project():
+    from amg import engines, panel_server as ps, projects, resolve_bridge as rb
+    rb._resolve = FakeResolve()
+    _, restore = _fakes()
+    try:
+        a = projects.create(tempfile.mkdtemp(), "A")
+        eng = engines.SubscriptionEngine(tempfile.mkdtemp()); ps.SESSION.engine = eng
+        projects.chat_add("me", "make a hook"); projects.chat_add("ai", "done"); projects.update(session_id="s1", session_engine="subscription")
+        ps.switch_project(lambda: projects.create(tempfile.mkdtemp(), "B")); assert eng.session_id is None and projects.chat() == []
+        ps.switch_project(lambda: projects.open_project(a["id"])); assert eng.session_id == "s1"
+        # Claude Code no longer has the conversation: one silent retry with the saved chat
+        fake = os.path.join(tempfile.mkdtemp(), "claude")
+        with open(fake, "w") as fh:
+            fh.write(f"""#!{sys.executable}
+import json, sys
+if "--resume" in sys.argv:
+    sys.stderr.write("No conversation found with session ID: s1"); sys.exit(1)
+print(json.dumps({{"type": "system", "session_id": "s2"}}))
+print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": sys.argv[2]}}]}}}}))
+print(json.dumps({{"type": "result", "session_id": "s2"}}))
+""")
+        os.chmod(fake, 0o755)
+        orig, engines.find_claude = engines.find_claude, lambda: fake
+        try:
+            evs = list(eng.run("again", []))
+        finally:
+            engines.find_claude = orig
+        assert [e["type"] for e in evs] == ["text", "done"] and "make a hook" in evs[0]["text"] and eng.session_id == "s2"
+        ps.SESSION.busy = True
+        try:
+            ps.switch_project(lambda: projects.open_project(a["id"])); assert False
+        except projects.ProjectError:
+            pass
+        finally:
+            ps.SESSION.busy = False
+        projects.chat_new(); assert projects.chat() == [] and projects.active()["session_id"] is None
+    finally:
+        ps.SESSION.engine = None
+        restore()
+
+
+def test_preview_video_hides_own_graphics():
+    from amg import projects, resolve_bridge as rb, server as srv
+    rb._resolve = FakeResolve(); tl = rb.timeline()
+    _, restore = _fakes(); orig = rb.render_timeline_proxy
+    try:
+        projects.create(tempfile.mkdtemp())
+        srv.eg_caption("one", 1, 2); srv.render_drafts(); clip = tl.tracks["video"][-1][0]
+        seen = []
+        rb.render_timeline_proxy = lambda d: seen.append(clip.on) or "/x.mp4"
+        assert srv.render_clean_proxy("/tmp") == ("/x.mp4", False) and seen == [False] and clip.on
+        def boom(d): raise rb.ResolveError("render failed")
+        rb.render_timeline_proxy = boom
+        try:
+            srv.render_clean_proxy("/tmp"); assert False
+        except rb.ResolveError:
+            assert clip.on
+    finally:
+        rb.render_timeline_proxy = orig
+        restore()
+
+
+def test_saved_transcript_is_reused():
+    from amg import projects, resolve_bridge as rb, server as srv, transcribe
+    rb._resolve = FakeResolve(); tl = rb.timeline()
+    _, restore = _fakes(); orig = (transcribe.words, rb.render_timeline_audio); runs = []
+    transcribe.words = lambda *a: runs.append(1) or [{"word": w, "start": i, "end": i + .5} for i, w in enumerate("a b c d".split())]
+    rb.render_timeline_audio = lambda: "/x.wav"
+    try:
+        projects.create(tempfile.mkdtemp())
+        tl.tracks["audio"][0].append(FakeItem("voice", 86400, 86600))
+        assert not srv.transcribe_words().get("saved") and srv.transcribe_words()["saved"] and len(runs) == 1
+        tl.tracks["audio"][0][0].e -= 25  # cut changed
+        assert not srv.transcribe_words().get("saved") and len(runs) == 2
+        projects.create(tempfile.mkdtemp()); srv.transcribe_words(); assert len(runs) == 3  # other project
+    finally:
+        transcribe.words, rb.render_timeline_audio = orig
+        restore()

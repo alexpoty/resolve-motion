@@ -9,6 +9,7 @@ import glob
 import importlib.machinery
 import importlib.util
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -94,6 +95,23 @@ def timeline():
     return t
 
 
+def uid(obj) -> str | None:
+    """Stable id of a Resolve object (survives renaming); None on versions without it."""
+    try:
+        return obj.GetUniqueId() or None
+    except Exception:
+        return None
+
+
+def safe_name(name: str) -> str:
+    return re.sub(r"[^\w\-. ]+", "_", name).strip() or "project"
+
+
+def require_target() -> None:
+    from . import projects
+    projects.require_target()
+
+
 def fps() -> float:
     v = timeline().GetSetting("timelineFrameRate") or project().GetSetting("timelineFrameRate")
     return float(str(v).split()[0])
@@ -170,13 +188,30 @@ def item_times(it) -> tuple[float, float]:
 
 
 # --------------------------------------------------------------------- audio
+def sound_signature() -> str:
+    """Changes when audio clips on the timeline are added, moved, trimmed or muted with their track."""
+    import hashlib
+    tl = timeline()
+    parts = []
+    for i in range(1, int(tl.GetTrackCount("audio")) + 1):
+        try:
+            on = bool(tl.GetIsTrackEnabled("audio", i))
+        except Exception:
+            on = True
+        for it in tl.GetItemListInTrack("audio", i) or []:
+            try:
+                off = it.GetLeftOffset()
+            except Exception:
+                off = None
+            parts.append((i, on, it.GetName(), it.GetStart(), it.GetEnd(), off))
+    return hashlib.sha1(repr(parts).encode()).hexdigest()[:16]
+
+
 def render_timeline_audio(timeout: float = 600) -> str:
     """Render the timeline's audio mix to a WAV and return its path."""
+    require_target()
     p = project()
-    try:  # the Resolve project's own folder: <save>/<project>/assets/audio
-        out_dir = project_paths()["audio"]
-    except Exception:
-        out_dir = os.path.join(WORK_DIR, "audio")
+    out_dir = project_paths()["audio"]
     os.makedirs(out_dir, exist_ok=True)
     name = f"mix_{int(time.time())}"
     p.SetCurrentRenderMode(1)
@@ -241,6 +276,7 @@ def _audio_from_proxy(out_dir: str, name: str) -> str:
 
 def render_timeline_proxy(out_dir: str, max_side: int = 960, timeout: float = 1800) -> str:
     """Render the whole timeline to a small H.264 MP4 (video + audio) for the panel's live preview."""
+    require_target()
     p = project()
     tl = timeline()
     os.makedirs(out_dir, exist_ok=True)
@@ -284,37 +320,87 @@ def render_timeline_proxy(out_dir: str, max_side: int = 960, timeout: float = 18
 
 
 # ------------------------------------------------------------- media pool
-def _mp_folder(name: str):
+def _find_bin(root, bin_id: str):
+    for f in root.GetSubFolderList() or []:
+        if uid(f) == bin_id:
+            return f
+        hit = _find_bin(f, bin_id)
+        if hit:
+            return hit
+    return None
+
+
+def media_bin():
+    """Media Pool bin for everything Motion imports: named after the timeline. An existing bin with that
+    name is reused, and an open Motion project remembers its bin if the timeline or bin is renamed."""
+    from . import projects
     mp = project().GetMediaPool()
     root = mp.GetRootFolder()
-    parent = root
-    for part in name.split("/"):
-        found = next((f for f in (parent.GetSubFolderList() or []) if f.GetName() == part), None)
-        parent = found or mp.AddSubFolder(parent, part)
-    return parent
+    saved = (projects.active() or {}).get("bin") or {}
+    found = _find_bin(root, saved["uid"]) if saved.get("uid") else None
+    name = saved.get("name") or timeline().GetName()
+    if not found:
+        found = next((f for f in (root.GetSubFolderList() or []) if f.GetName() == name), None)
+    if not found:
+        found = mp.AddSubFolder(root, name)
+    if not found:
+        raise ResolveError(f"Could not create the Media Pool bin \"{name}\"")
+    now = {"name": found.GetName(), "uid": uid(found)}
+    if now != saved:
+        projects.update(bin=now)
+    return found
 
 
-def import_media(paths: list, folder: str = "AMG") -> list:
+def import_media(paths: list) -> list:
+    """Import files into the timeline's bin, leaving the bin the user has open as it was."""
     mp = project().GetMediaPool()
-    mp.SetCurrentFolder(_mp_folder(folder))
-    items = mp.ImportMedia(list(paths)) or []
+    try:
+        before = mp.GetCurrentFolder()
+    except Exception:
+        before = None
+    mp.SetCurrentFolder(media_bin())
+    try:
+        items = mp.ImportMedia(list(paths)) or []
+    finally:
+        if before:
+            mp.SetCurrentFolder(before)
     if not items:
         raise ResolveError(f"ImportMedia failed for {paths}")
     return items
 
 
-def _is_ours(it) -> bool:
-    """Clip made by this plugin (graphics, holders, images) rather than the user's footage."""
+def clip_path(it) -> str:
+    """File behind a timeline item ('' for titles, generators, compound clips)."""
     try:
         mpi = it.GetMediaPoolItem()
-        path = (mpi.GetClipProperty("File Path") or "") if mpi else ""
+        return (mpi.GetClipProperty("File Path") or "") if mpi else ""
     except Exception:
-        return False
+        return ""
+
+
+def _is_ours(it) -> bool:
+    """Clip made by this plugin (graphics, holders, images) rather than the user's footage.
+    The user's footage may sit in the very same folder, so only the plugin's own subfolders count."""
+    from . import projects
+    path = clip_path(it)
     if not path:
         return False
-    roots = [os.path.realpath(WORK_DIR), os.path.realpath(save_root())]
     rp = os.path.realpath(path)
-    return any(rp.startswith(r + os.sep) for r in roots)
+    parts = os.path.basename(rp), os.path.basename(os.path.dirname(rp))
+    if parts[1] == "renders" and projects.RENDER_RE.match(parts[0]):
+        return True
+    if rp.startswith(os.path.realpath(WORK_DIR) + os.sep):
+        return True
+    try:
+        old = [os.path.join(save_root(), n) for n in os.listdir(save_root())]
+    except OSError:
+        old = []
+    for folder in [*projects.known_folders(), *_project_dirs().values(), *old]:
+        base = os.path.realpath(folder)
+        if any(rp.startswith(os.path.join(base, sub) + os.sep)
+               for sub in (os.path.join("assets", "images"), os.path.join("assets", "icons"), projects.META)):
+            return True
+    return False
 
 
 def free_track(t0: float, t1: float) -> int:
@@ -347,6 +433,32 @@ def free_track(t0: float, t1: float) -> int:
     return n + 1
 
 
+def track_is_free(track: int, t0: float, t1: float) -> bool:
+    tl = timeline()
+    if track < 1 or track > int(tl.GetTrackCount("video")):
+        return False
+    a, b = sec_to_frame(t0), sec_to_frame(t1)
+    return all(int(it.GetEnd()) <= a or int(it.GetStart()) >= b for it in tl.GetItemListInTrack("video", track) or [])
+
+
+def find_item(item_id: str | None, path: str | None):
+    """(track, item) of a clip placed earlier: by its id, else by its file. (None, None) when it is gone."""
+    tl = timeline()
+    by_file = (None, None)
+    for i in range(1, int(tl.GetTrackCount("video")) + 1):
+        for it in tl.GetItemListInTrack("video", i) or []:
+            if item_id and uid(it) == item_id:
+                return i, it
+            if path and by_file[1] is None and clip_path(it) == path:
+                by_file = (i, it)
+    return by_file
+
+
+def delete_item(it) -> None:
+    if not timeline().DeleteClips([it], False):
+        raise ResolveError("Resolve could not delete the clip (is its track locked?)")
+
+
 def ensure_track(index: int | None, kind: str = "video", t0: float | None = None, t1: float | None = None) -> int:
     """index None -> lowest free track for [t0, t1] (or a new track on top if no times given)."""
     tl = timeline()
@@ -363,6 +475,7 @@ def ensure_track(index: int | None, kind: str = "video", t0: float | None = None
 
 
 def place_clip(mp_item, t_sec: float, dur_sec: float, track: int, src_start: int = 0):
+    require_target()
     mp = project().GetMediaPool()
     f = fps()
     dur = max(1, int(round(dur_sec * f)))
@@ -391,7 +504,8 @@ _holder_cache = {}
 def holder_item():
     """Transparent still in the media pool, used as a container for graphics."""
     w, h = resolution()
-    key = (project().GetName(), w, h)
+    require_target()
+    key = (uid(project()) or project().GetName(), uid(timeline()) or timeline().GetName(), w, h)
     if key in _holder_cache:
         return _holder_cache[key]
     d = os.path.join(WORK_DIR, "holders", f"{w}x{h}")
@@ -400,10 +514,9 @@ def holder_item():
     if not os.path.exists(path):
         with open(path, "wb") as fh:
             fh.write(_transparent_png(w, h))
-    folder = _mp_folder("AMG/holders")
-    existing = next((c for c in (folder.GetClipList() or [])
+    existing = next((c for c in (media_bin().GetClipList() or [])
                      if c.GetClipProperty("File Path") == path), None)
-    item = existing or import_media([path], "AMG/holders")[0]
+    item = existing or import_media([path])[0]
     _holder_cache[key] = item
     return item
 
@@ -490,6 +603,7 @@ def _timecode(frame: int) -> str:
 
 def export_frame(t_sec: float) -> str:
     """Move the playhead to t_sec and export that frame as PNG."""
+    require_target()
     r = resolve()
     p = project()
     tl = timeline()
@@ -544,7 +658,8 @@ def set_project_dir(path: str, name: str | None = None) -> str:
 
 
 def save_root() -> str:
-    """Folder the user picked in the plugin window (Настройки -> Куда сохранять)."""
+    """Default folder from the plugin settings: where the picker for new projects starts, and where files
+    go when no Motion project is open."""
     import json
     try:
         with open(os.path.join(WORK_DIR, "panel_settings.json"), encoding="utf-8") as fh:
@@ -555,14 +670,14 @@ def save_root() -> str:
 
 
 def project_dir() -> str:
-    """Output folder for this project: a per-project override (project_folder tool), else
-    '<folder picked in the plugin>/<project name>'."""
-    import re
+    """Output folder: the open Motion project's folder. With no project open (tools used outside the
+    panel): the project_folder override, else '<default folder>/<Resolve project name>'."""
+    from . import projects
+    folder = projects.folder_of_active()
+    if folder:
+        return folder
     name = project().GetName()
-    saved = _project_dirs().get(name)
-    if saved:
-        return saved
-    return os.path.join(save_root(), re.sub(r"[^\w\-. ]+", "_", name).strip() or "project")
+    return _project_dirs().get(name) or os.path.join(save_root(), safe_name(name))
 
 
 SUBDIRS = {"renders": "renders", "audio": os.path.join("assets", "audio"),
@@ -571,14 +686,20 @@ SUBDIRS = {"renders": "renders", "audio": os.path.join("assets", "audio"),
 
 
 def project_paths(create: bool = True) -> dict:
-    """<save folder>/<project>/{renders, assets/images, assets/icons, references, previews}.
-    Works without Resolve too (falls back to '<save folder>/_general')."""
-    try:
-        root = project_dir()
-    except Exception:
-        root = os.path.join(save_root(), "_general")
+    """{renders, assets/audio, assets/images, assets/icons, references, previews} inside the project folder.
+    Works without Resolve too."""
+    from . import projects
+    p = projects.active()
+    if p:
+        root = projects.folder_of_active()
+    else:
+        try:
+            root = project_dir()
+        except Exception:
+            root = os.path.join(save_root(), "_general")
+    subs = {**SUBDIRS, "previews": p.get("previews") or "previews"} if p else SUBDIRS
     out = {"root": root}
-    for k, sub in SUBDIRS.items():
+    for k, sub in subs.items():
         out[k] = os.path.join(root, sub)
         if create:
             os.makedirs(out[k], exist_ok=True)

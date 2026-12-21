@@ -25,7 +25,10 @@ Honesty: if there is no speech/audio, or a search/tool fails, say so plainly and
 spoken text, quotes or facts and present them as coming from the video. Proposing text is fine only
 if you clearly label it as your suggestion.
 
-You control Resolve only through the resolve-motion tools. Workflow:
+You control Resolve only through the resolve-motion tools. Each video is a Motion project with its own
+folder and timeline. If a tool says the open timeline belongs to another project, stop and tell the user.
+transcribe_words returns the saved transcript when the sound has not changed, so it is cheap to call.
+Workflow:
 1. If the user attached style references (images or frame sheets): study palette, typography
    (closest installed fonts via list_fonts), shapes (pills, cards, radii, borders, shadows),
    background, text case and motion feel. Save them as a brand kit with brand_save (ask for or
@@ -37,7 +40,7 @@ You control Resolve only through the resolve-motion tools. Workflow:
    set_face_zone(face_bottom, face_top) with where the head is (y: 0 bottom .. 1 top). Then leave
    y unset in eg_* calls: auto-layout puts text just under the face (chest), hooks and images
    above the head, keeps clear of platform UI and of other graphics on screen at the same time.
-   Set y yourself only when a shot clearly needs it (different framing, empty side of frame). Files go to project_folder() (the folder the user picked in settings).
+   Set y yourself only when a shot clearly needs it (different framing, empty side of frame). Files go to project_folder() (the folder of the open project).
    Text, cards and images render into transparent clips. Engine: renderer="auto" uses the user's
    setting (HyperFrames/GSAP for Caption, Headline, Stack, Kinetic, List, ImageCard; others use
    Remotion). The visual LOOK (clean or trend) comes from the user's panel setting; don't fight it.
@@ -47,7 +50,9 @@ You control Resolve only through the resolve-motion tools. Workflow:
 3. Preview mode (usually on): eg_* tools return a "draft" with a preview image instead of
    rendering. Look at 1-2 previews, fix obvious layout problems with update_draft, then tell the
    user the drafts are ready to review in the panel (Drafts) and that "Render all" puts them on the
-   timeline. Call render_drafts only when the user asks you to render. Without preview mode, use
+   timeline. Rendered graphics stay in list_drafts (state "rendered"): to change one, update_draft it, and
+   render_drafts replaces its clip on the timeline. Never add a second graphic for the same moment to fix
+   the first. Call render_drafts only when the user asks you to render. Without preview mode, use
    preview_frame on 2-3 key moments afterwards.
 REFERENCE REEL ("copy this reel"): the attached frame sheet shows 12 moments of it. Use
    reference_frames(id, start, end) on 1-2 moments where text or images appear to see HOW they
@@ -124,6 +129,7 @@ class SubscriptionEngine:
         self.python = python
         self.model = model
         self.session_id: str | None = None
+        self.recap = ""
         self.proc: subprocess.Popen | None = None
         os.makedirs(work_dir, exist_ok=True)
         self.mcp_config = os.path.join(work_dir, "mcp_config.json")
@@ -135,6 +141,11 @@ class SubscriptionEngine:
 
     def reset(self):
         self.session_id = None
+
+    def restore(self, session_id: str | None, recap: str = ""):
+        """Continue the conversation saved with a project. recap: used when Claude no longer has it."""
+        self.session_id = session_id
+        self.recap = recap
 
     def cancel(self):
         if self.proc and self.proc.poll() is None:
@@ -157,16 +168,35 @@ class SubscriptionEngine:
         return cmd
 
     def run(self, message: str, refs: list) -> Iterator[dict]:
-        cmd = self.command(message, refs)
         env = dict(os.environ)
         env["PATH"] = env.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin:" + os.path.expanduser("~/.local/bin")
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                                     cwd=self.work_dir, env=env)
-        yield from parse_stream_json(self.proc.stdout, self)
-        self.proc.wait()
-        if self.proc.returncode not in (0, None, -15):
+        for _ in range(2):
+            resumed = self.session_id
+            cmd = self.command(message if resumed else with_recap(message, self.recap), refs)
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                         encoding="utf-8", errors="replace", cwd=self.work_dir, env=env)
+            lost = False
+            for ev in parse_stream_json(self.proc.stdout, self):
+                if resumed and ev.get("error") is True and "No conversation found" in str(ev.get("text")):
+                    lost = True
+                    continue
+                yield ev
+            self.proc.wait()
             err = (self.proc.stderr.read() or "").strip()[-800:]
-            yield {"type": "error", "text": err or f"claude exited {self.proc.returncode}"}
+            if resumed and (lost or "No conversation found" in err):
+                self.session_id = None  # Claude Code drops old conversations: go on from the saved chat
+                continue
+            if self.session_id:
+                self.recap = ""
+            if self.proc.returncode not in (0, None, -15):
+                yield {"type": "error", "text": err or f"claude exited {self.proc.returncode}"}
+            return
+
+
+def with_recap(message: str, recap: str) -> str:
+    if not recap:
+        return message
+    return f"[Earlier conversation in this project, for context]\n{recap}\n[End of earlier conversation]\n\n{message}"
 
 
 def parse_stream_json(lines, engine=None) -> Iterator[dict]:
@@ -230,6 +260,7 @@ class ApiEngine:
         self.model = model
         self.effort = effort
         self.messages: list = []
+        self.recap = ""
         self._cancel = False
         self.tools, self.funcs = self._load_tools()
 
@@ -242,8 +273,16 @@ class ApiEngine:
         funcs = {t["name"]: getattr(srv, t["name"]) for t in tools}
         return tools, funcs
 
+    session_id = None  # the API keeps no conversation: a reopened project continues from the recap
+    recap = ""
+
     def reset(self):
         self.messages = []
+        self.recap = ""
+
+    def restore(self, session_id: str | None, recap: str = ""):
+        self.messages = []
+        self.recap = recap
 
     def cancel(self):
         self._cancel = True
@@ -263,7 +302,8 @@ class ApiEngine:
         self._cancel = False
         content = [_img_block(p) for p in refs if os.path.splitext(p)[1].lower() in
                    (".png", ".jpg", ".jpeg", ".webp", ".gif")]
-        content.append({"type": "text", "text": message})
+        content.append({"type": "text", "text": with_recap(message, self.recap)})
+        self.recap = ""
         self.messages.append({"role": "user", "content": content})
         total = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
         for _ in range(60):

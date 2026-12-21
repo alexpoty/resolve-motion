@@ -2,10 +2,13 @@
 
 The user looks at the previews in the panel, edits text or removes drafts, then presses
 "Render all", which renders the real clips and places them on the timeline.
+Rendered graphics stay in the list with "placed" (where the clip is), so they can be edited later and
+the clip on the timeline replaced. state(): draft | rendered | changed | removed.
 Store: <project>/previews/drafts.json (shared by the MCP server and the panel server).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
@@ -45,6 +48,53 @@ def _save(items: list) -> None:
 
 def get(did: str) -> dict | None:
     return next((d for d in load() if d["id"] == did), None)
+
+
+def render_key(d: dict) -> str:
+    """Fingerprint of everything that changes the rendered picture."""
+    from . import brand as bk
+    try:
+        kit = bk.load(rb.WORK_DIR, d.get("brand"))
+    except KeyError:
+        kit = {}
+    kit = {k: v for k, v in kit.items() if k in ("fonts", "colors", "shape", "text", "motion", "layout")}
+    return hashlib.sha1(json.dumps([d["template"], d["props"], round(d["t1"] - d["t0"], 2), d["engine"], kit],
+                                   sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+
+
+def state(d: dict) -> str:
+    """draft: not on the timeline yet; rendered: up to date; changed: the clip is older than the
+    graphic; removed: the user deleted the clip in Resolve."""
+    if not d.get("placed"):
+        return "draft"
+    if d.get("removed"):
+        return "removed"
+    p = d["placed"]
+    same = p["key"] == render_key(d) and abs(p["t0"] - d["t0"]) < 0.02
+    return "rendered" if same else "changed"
+
+
+def with_state(items: list | None = None) -> list:
+    return [{**d, "state": state(d)} for d in (load() if items is None else items)]
+
+
+def on_screen() -> list:
+    """Graphics that are (or will be) visible, for the auto layout."""
+    return [d for d in load() if not d.get("removed")]
+
+
+def patch(did: str, **fields) -> None:
+    """Set stored fields; a None value drops the field."""
+    with _lock:
+        items = load()
+        for d in items:
+            if d["id"] == did:
+                for k, v in fields.items():
+                    if v is None:
+                        d.pop(k, None)
+                    else:
+                        d[k] = v
+        _save(items)
 
 
 def _still_time(dur: float) -> float:
@@ -92,12 +142,13 @@ def make_preview(d: dict, kit: dict) -> str:
     return out
 
 
-def add(template: str, props: dict, t0: float, t1: float, track, brand, engine: str, kit: dict) -> dict:
+def add(template: str, props: dict, t0: float, t1: float, track, brand, engine: str, kit: dict,
+        preview: bool = True) -> dict:
     d = {"id": uuid.uuid4().hex[:8], "template": template, "props": props, "t0": round(t0, 3), "t1": round(t1, 3),
          "track": track, "brand": brand, "engine": engine, "size": list(rb.resolution()), "fps": rb.fps(),
          "created": time.strftime("%H:%M:%S"), "status": "draft"}
     try:
-        d["preview"] = make_preview(d, kit)
+        d["preview"] = make_preview(d, kit) if preview else None
     except Exception as e:
         d["preview"], d["preview_error"] = None, str(e)[-300:]
     with _lock:
@@ -172,7 +223,8 @@ def remove(did: str) -> bool:
 
 
 def clear() -> int:
-    items = load()
+    """Remove the drafts that never made it to the timeline; rendered graphics stay."""
+    items = [d for d in load() if not d.get("placed")]
     if items:  # keep a dated copy (texts, times, props) so a cleared list can be brought back
         try:
             with open(_path()[:-5] + time.strftime("_cleared_%Y%m%d-%H%M%S.json"), "w", encoding="utf-8") as fh:
@@ -185,16 +237,14 @@ def clear() -> int:
 
 
 def render_all(render_fn, progress=None) -> list:
-    """render_fn(draft) -> result dict. Renders drafts one by one, removes the ones that succeed."""
+    """render_fn(draft) -> result dict. Renders new and changed graphics one by one; they stay in the list."""
     results = []
-    items = [d for d in load() if d.get("status") != "rendered"]
+    items = [d for d in load() if state(d) in ("draft", "changed")]
     for i, d in enumerate(items):
         if progress:
             progress(i, len(items), d)
         try:
-            r = render_fn(d)
-            results.append({"id": d["id"], **r})
-            remove(d["id"])
+            results.append({"id": d["id"], **render_fn(d)})
         except Exception as e:
             results.append({"id": d["id"], "error": str(e)[-400:]})
     if progress:
@@ -204,7 +254,6 @@ def render_all(render_fn, progress=None) -> list:
 
 def live_dir(d: dict, kit: dict) -> str:
     """Build (or reuse) the HyperFrames page of a draft for live playback in the panel."""
-    import hashlib
     from . import hyperframes_render as hfr
     tpl = os.path.join(hfr.HF_DIR, "templates.js")
     ver = os.path.getmtime(tpl) if os.path.exists(tpl) else 0

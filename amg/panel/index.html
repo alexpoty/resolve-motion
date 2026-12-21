@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Resolve Motion v0.0.9</title>
+<title>Resolve Motion v0.0.10</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
@@ -201,6 +201,24 @@
   #pstage { border-radius:14px; box-shadow:0 20px 60px rgba(0,0,0,.6); }
   .statbar { display:flex; align-items:center; gap:0; font-size:11px; color:var(--dim); border-top:1px solid var(--line); margin:0 -14px -10px; padding:6px 14px; }
   .statbar span { padding:0 10px; border-left:1px solid var(--line); white-space:nowrap; } .statbar span:first-child { padding-left:0; border-left:0; color:var(--text); }
+  .blk.done { background:#13231c; border-color:#2a5a45; } .blk.changed { border-style:dashed; border-color:#4a80ff; } .blk.gone { opacity:.4; border-style:dashed; }
+  .blk.done.sel, .blk.changed.sel, .blk.gone.sel { background:var(--acc); border-color:var(--acc); opacity:1; }
+  .tag { font-size:10px; font-weight:600; border-radius:999px; padding:2px 8px; background:var(--raised); color:var(--dim); } .tag.rendered { color:var(--ok); } .tag.changed { color:var(--acc-hi); }
+  /* projects */
+  .phead { display:flex; align-items:center; gap:8px; margin-bottom:14px; } .phead .welcome { flex:1; margin:0; }
+  .projects { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:10px; }
+  .pcard { position:relative; display:flex; flex-direction:column; background:linear-gradient(180deg, #141418, #0f0f12); border:1px solid var(--line); border-radius:var(--r-card); overflow:hidden; cursor:pointer; }
+  .pcard:hover, .pcard:focus-visible { border-color:#3a3a44; outline:0; } .pcard.on { border-color:var(--acc); }
+  .pcard .pic { aspect-ratio:16/10; background:#0c0c0f; display:grid; place-items:center; overflow:hidden; color:#34343c; font-size:30px; font-weight:800; letter-spacing:-.03em; }
+  .pcard .pic img { width:100%; height:100%; object-fit:cover; display:block; }
+  .pcard .body { padding:10px 12px 12px; display:flex; flex-direction:column; gap:3px; min-width:0; }
+  .pcard b { font-size:14px; font-weight:700; letter-spacing:-.02em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pcard .hint { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .pcard .folder { direction:rtl; text-align:left; }
+  .pcard .acts { display:flex; gap:6px; margin-top:6px; } .pcard .acts button { background:none; }
+  .pcard.missing .pic, .pcard.missing b { opacity:.45; } .pcard .miss { color:var(--err); }
+  #pform { display:none; margin-bottom:16px; } #pform.on { display:block; }
+  .pick { display:flex; gap:6px; } .pick input { flex:1; min-width:0; }
+  #target { display:none; align-items:center; gap:8px; padding:8px 14px; background:#1d1710; border-bottom:1px solid #3d2f1c; font-size:12px; } #target.on { display:flex; } #target span { flex:1; }
   ::-webkit-scrollbar { width:8px; height:8px; } ::-webkit-scrollbar-thumb { background:#26262c; border-radius:8px; }
 </style>
 </head>
@@ -214,15 +232,32 @@
   <div class="top">
     <button class="brandchip" id="brandchip" title="Switch client"><span class="dots" id="chipdots"></span><b id="chipname">—</b></button>
     <div class="seg" id="tabs" style="flex:1">
-      <button data-tab="chat" class="on">Chat</button><button data-tab="preview">Preview</button><button data-tab="clients">Clients</button><button data-tab="settings">Settings</button>
+      <button data-tab="projects" class="on">Projects</button><button data-tab="chat">Chat</button><button data-tab="preview">Preview</button><button data-tab="clients">Clients</button><button data-tab="settings">Settings</button>
     </div>
   </div>
-  <div class="statbar"><span id="where">connecting…</span><span id="sb_client">Client: —</span><span id="sb_look">Look: —</span><span>v0.0.9</span></div>
+  <div class="statbar"><span id="where">connecting…</span><span id="sb_client">Client: —</span><span id="sb_look">Look: —</span><span>v0.0.10</span></div>
 </header>
+<div id="target"><span id="tmsg"></span><button class="btn" id="tswitch">Open its timeline</button><button class="btn" id="tuse">Use this timeline</button></div>
 
 <main>
+  <!-- ======================= PROJECTS ======================= -->
+  <section class="tab on" id="tab-projects">
+    <div class="scroll">
+      <div class="phead"><div class="welcome">Your projects.</div><button class="btn" id="popen">Open folder…</button><button class="btn primary" id="pnew">New project</button></div>
+      <div class="card" id="pform">
+        <b id="pftitle">New project</b>
+        <label class="f">Name</label><input id="pf_name" placeholder="Timeline name">
+        <label class="f">Folder</label><div class="pick"><input id="pf_folder" placeholder="Choose where this video's files go"><button class="btn" id="pf_pick">Choose…</button></div>
+        <div class="hint" style="margin-top:4px">Files go straight into this folder: renders, assets, references. No extra folder is added.</div>
+        <div id="pf_clientrow"><label class="f">Client</label><select id="pf_client"></select></div>
+        <div class="row" style="margin-top:12px"><button class="btn primary" id="pf_ok">Create</button><button class="btn" id="pf_cancel">Cancel</button></div>
+      </div>
+      <div id="pmsg" class="hint" style="margin-bottom:10px"></div>
+      <div class="projects" id="projects"></div>
+    </div>
+  </section>
   <!-- ======================= CHAT ======================= -->
-  <section class="tab on" id="tab-chat">
+  <section class="tab" id="tab-chat">
     <div class="scroll" id="chatscroll">
       <div id="intro">
         <div class="welcome">Make the edit move.</div>
@@ -330,11 +365,12 @@
   <!-- ======================= SETTINGS ======================= -->
   <section class="tab" id="tab-settings">
     <div class="scroll">
-      <h3>Save location</h3>
+      <h3>Default folder</h3>
       <div class="card">
         <div class="path" id="savepath">~/Movies/ResolveMotion</div>
         <div class="row" style="margin-top:8px"><button class="btn primary" id="pickDir">Choose folder…</button><button class="btn" id="openSave">Open</button></div>
-        <div class="tree" id="tree">&lt;folder&gt;/&lt;Resolve project&gt;/<br>&nbsp;&nbsp;renders/ · final graphics (.mov)<br>&nbsp;&nbsp;assets/images · assets/icons<br>&nbsp;&nbsp;references/ · reference files and links<br>&nbsp;&nbsp;previews/ · preview frames and drafts</div>
+        <div class="hint" style="margin-top:8px">The folder picker for new projects starts here. Each project keeps its own folder.</div>
+        <div class="tree" id="tree"></div>
       </div>
       <input id="save_dir" type="hidden">
 
@@ -381,6 +417,7 @@ let library = [], selected = new Set(), es = null, busy = false, kit = null, edi
 function showTab(t) {
   $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   $$(".tab").forEach(x => x.classList.toggle("on", x.id === "tab-" + t));
+  if (t === "projects") loadProjects();
   if (t === "clients") loadClients();
   if (t === "preview") openPreview(); else pausePreview();
   if (t === "settings") loadSettings();
@@ -388,18 +425,96 @@ function showTab(t) {
 $$("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 $("#brandchip").onclick = () => showTab("clients");
 
+// ---------------- projects
+let formMode = { kind: "new" };
+async function loadProjects() {
+  const r = await api("/api/projects"); window._projects = r;
+  const box = $("#projects"); box.innerHTML = "";
+  (r.projects || []).forEach(p => {
+    const c = document.createElement("div");
+    c.className = "pcard" + (p.active ? " on" : "") + (p.missing ? " missing" : ""); c.tabIndex = 0; c.title = p.folder;
+    const client = p.client && p.client !== "clean_pills" ? p.client : p.legacy ? "Earlier version" : "No client";
+    c.innerHTML = `<div class="pic">${p.thumb ? `<img src="/api/project_thumb?id=${encodeURIComponent(p.id)}&t=${encodeURIComponent(p.updated || "")}" alt="">` : esc((p.name || "?").trim().slice(0, 2).toUpperCase())}</div>
+      <div class="body"><b>${esc(p.name)}</b>
+      ${p.missing ? `<span class="hint miss">Folder not found</span>` : `<span class="hint">${esc(client)} · ${p.graphics || 0} graphic${p.graphics === 1 ? "" : "s"}</span>`}
+      <span class="hint">${p.active ? "Open now" : esc((p.updated || "").slice(0, 16))}</span>
+      <span class="hint folder"><bdi>${esc(p.folder)}</bdi></span>
+      <div class="acts">${p.missing ? "" : `<button class="del dup">Duplicate</button>`}<button class="del rm" title="Takes it off this list. Files stay on disk.">Remove from list</button></div></div>`;
+    c.onclick = async e => {
+      if (e.target.closest(".dup")) return openForm("dup", p);
+      const rm = e.target.closest(".rm");
+      if (rm) {
+        if (!rm.classList.contains("sure")) { rm.classList.add("sure"); rm.textContent = "Remove?"; setTimeout(() => { rm.classList.remove("sure"); rm.textContent = "Remove from list"; }, 2500); return; }
+        const x = await post("/api/project_remove", { id: p.id }); if (x.error) return pmsg(x.error);
+        pmsg("Removed from the list. The files are still in " + p.folder); await refresh(); return loadProjects();
+      }
+      enterProject(await post("/api/project_open", { id: p.id }));
+    };
+    c.onkeydown = e => { if (e.key === "Enter" && e.target === c) c.click(); };
+    box.appendChild(c);
+  });
+  if (!(r.projects || []).length && !$("#pform").classList.contains("on")) openForm("new");
+}
+const pmsg = (t, bad) => { $("#pmsg").textContent = t || ""; };
+function openForm(kind, p) {
+  formMode = { kind, id: p?.id }; const r = window._projects || {};
+  $("#pform").classList.add("on"); pmsg("");
+  $("#pftitle").textContent = kind === "dup" ? `Duplicate “${p.name}”` : "New project";
+  $("#pf_ok").textContent = kind === "dup" ? "Duplicate" : "Create";
+  $("#pf_name").value = kind === "dup" ? p.name + " copy" : (r.suggested?.name || ""); $("#pf_folder").value = "";
+  $("#pf_clientrow").style.display = kind === "dup" ? "none" : "";
+  const cur = window._status?.active_brand;
+  $("#pf_client").innerHTML = `<option value="clean_pills">No client</option>` + (r.clients || []).filter(c => c !== "clean_pills").map(c => `<option${c === cur ? " selected" : ""}>${esc(c)}</option>`).join("");
+  $("#tab-projects .scroll").scrollTop = 0;
+}
+const closeForm = () => $("#pform").classList.remove("on");
+$("#pnew").onclick = () => openForm("new"); $("#pf_cancel").onclick = () => { closeForm(); pmsg(""); };
+const pickDir = prompt => post("/api/pick_folder", { current: window._status?.settings?.save_dir || "", prompt });
+$("#pf_pick").onclick = async () => { const r = await pickDir("Folder for this project"); if (r.path) $("#pf_folder").value = r.path; else if (r.error) pmsg(r.error); };
+$("#pf_ok").onclick = async () => {
+  const body = { name: $("#pf_name").value.trim(), folder: $("#pf_folder").value.trim() };
+  if (!body.folder) return pmsg("Choose a folder for the project");
+  $("#pf_ok").disabled = true;
+  const r = formMode.kind === "dup" ? await post("/api/project_duplicate", { ...body, id: formMode.id }) : await post("/api/project_create", { ...body, client: $("#pf_client").value });
+  $("#pf_ok").disabled = false;
+  if (r.exists) {
+    pmsg("This folder already holds a Motion project. ");
+    const b = document.createElement("button"); b.className = "btn"; b.textContent = "Open it"; b.onclick = async () => enterProject(await post("/api/project_open", { folder: r.folder })); return $("#pmsg").appendChild(b);
+  }
+  enterProject(r);
+};
+$("#popen").onclick = async () => { const r = await pickDir("Open a Motion project folder"); if (r.path) enterProject(await post("/api/project_open", { folder: r.path })); else if (r.error) pmsg(r.error); };
+async function enterProject(r) {
+  if (r.error) return pmsg(r.error);
+  closeForm(); pmsg(""); editing = null; selected.clear();
+  Object.values(P.ov).forEach(o => o.el.remove()); P.ov = {}; P.items = []; P.sel = null; P.t = 0; P.video?.remove(); P.video = null; $("#pbg").style.display = "";
+  await refresh(); await loadChat(); loadRefs(); loadDrafts(); showTab("chat");
+}
+async function loadChat() {
+  $("#log").innerHTML = ""; $("#intro").style.display = "";
+  const r = await api("/api/chat_log");
+  (r.chat || []).forEach(m => add(m.role === "me" ? "msg me" : m.role === "ai" ? "msg ai" : "sys error", m.text));
+}
+function drawTarget(s) {
+  const t = s.target || { ok: true }, on = !!s.project && !t.ok && t.reason !== "closed";
+  $("#target").classList.toggle("on", on); if (!on) return;
+  $("#tmsg").textContent = t.reason === "timeline" ? `This project belongs to timeline “${t.timeline}”. Another one is open.` : `This project belongs to Resolve project “${t.project}”. Another one is open.`;
+  $("#tswitch").style.display = t.reason === "timeline" ? "" : "none";
+}
+for (const [id, what] of [["#tswitch", "switch"], ["#tuse", "link"]]) $(id).onclick = async () => { const r = await post("/api/project_" + what); if (r.error) $("#tmsg").textContent = r.error; else { await refresh(); loadDrafts(); } };
+
 // ---------------- status
 async function refresh() {
   try {
     const s = await api("/api/status");
     const r = s.resolve || {};
     $("#dot").className = "dot " + (r.error ? "bad" : "ok");
-    $("#where").textContent = r.error ? "Resolve not connected" : `${r.project || "—"} · ${r.timeline || "no timeline"}`;
+    $("#where").textContent = r.error ? "Resolve not connected" : s.project ? (s.project.name === r.timeline ? r.timeline : `${s.project.name} · ${r.timeline || "no timeline"}`) : "No project open";
     $("#where").title = r.error || "";
-    $("#chipname").textContent = s.active_brand || "no style";
+    $("#chipname").textContent = !s.active_brand || s.active_brand === "clean_pills" ? "No client" : s.active_brand;
     const c = s.kit?.colors || {};
     $("#chipdots").innerHTML = [c.accent, c.surface, c.text].filter(Boolean).map(x => `<i style="background:${esc(x)}"></i>`).join("");
-    window._status = s;
+    window._status = s; drawTarget(s);
     const nc = !s.active_brand || s.active_brand === "clean_pills"; $("#sb_client").textContent = "Client: " + (nc ? "none (from reel)" : s.active_brand);
     const lk = s.settings?.look || "clean"; $("#sb_look").textContent = "Look: " + lk[0].toUpperCase() + lk.slice(1);
     return s;
@@ -427,6 +542,7 @@ function setBusy(b) {
 async function send(text) {
   if (busy) return post("/api/cancel");
   text = (text ?? $("#input").value).trim();
+  if (!window._status?.project) { showTab("projects"); return pmsg("Create or open a project first"); }
   const ids = [...selected];
   if (!text && !ids.length) return;
   const names = library.filter(r => selected.has(r.id)).map(r => r.name);
@@ -527,8 +643,10 @@ async function loadDrafts() {
   let r; try { r = await api("/api/drafts"); } catch (e) { return; }
   EDITABLE = r.editable || {};
   const ds = r.drafts || [], R = r.render || {};
-  $("#drafts").classList.toggle("on", ds.length > 0 || R.running);
-  $("#dtitle").textContent = R.running ? `Rendering ${Math.min(R.done + 1, R.total)} of ${R.total}…` : `${ds.length} graphic${ds.length === 1 ? "" : "s"} ready to preview`;
+  const todo = ds.filter(d => d.state === "draft" || d.state === "changed").length;
+  $("#prender").textContent = todo ? `Render ${todo}` : "Render all"; $("#prender").disabled = !todo || R.running;
+  $("#drafts").classList.toggle("on", todo > 0 || R.running);
+  $("#dtitle").textContent = R.running ? `Rendering ${Math.min(R.done + 1, R.total)} of ${R.total}…` : `${todo} graphic${todo === 1 ? "" : "s"} ready to preview`;
   $("#dopen").disabled = $("#dclear").disabled = R.running;
 
 
@@ -585,7 +703,7 @@ function stageSize() {
 }
 async function openPreview() {
   const pr = await api("/api/proxy");
-  P.size = pr.size || P.size;
+  P.size = pr.size || P.size; P.burnt = !!pr.proxy?.graphics;
   const [w, h, k] = stageSize();
   const st = $("#pstage"); st.style.width = w + "px"; st.style.height = h + "px";
   $("#pproxy").textContent = pr.running ? "Saving video…" : (pr.proxy ? "Refresh video" : "Load timeline video");
@@ -611,6 +729,7 @@ async function syncItems() {
   const [w, h, k] = stageSize(), st = $("#pstage");
   const seen = new Set();
   P.items.forEach(d => {
+    if (d.state === "removed" || (P.burnt && d.state === "rendered")) return;  // gone, or already in the video
     seen.add(d.id);
     const key = d.id + ":" + (d.rev || 0);
     let o = P.ov[d.id];
@@ -692,7 +811,7 @@ function drawTimeline() {
   for (let i = 0; i < n; i++) { const r = document.createElement("div"); r.className = "lane"; L.appendChild(r); }
   P.items.forEach(d => {
     const b = document.createElement("div");
-    b.className = "blk" + (d.id === P.sel ? " sel" : "") + (d.engine !== "hyperframes" ? " rem" : "");
+    b.className = "blk" + (d.id === P.sel ? " sel" : "") + (d.engine !== "hyperframes" ? " rem" : "") + ({ rendered: " done", changed: " changed", removed: " gone" }[d.state] || "");
     b.style.left = (d.t0 / P.dur * 100) + "%"; b.style.width = Math.max(0.5, (d.t1 - d.t0) / P.dur * 100) + "%";
     const txt = EDITABLE[d.template]?.map(k => d.props[k]).find(v => typeof v === "string" && v) || "";
     b.innerHTML = `<span class="hdl hl"></span>${esc(d.template)}${txt ? " · " + esc(txt) : ""}<span class="hdl hr"></span>`;
@@ -728,7 +847,7 @@ function dragBlock(e, d, b) {
     if (!moved) { P.sel = d.id; seek(d.t0 + Math.min(1.2, (d.t1 - d.t0) * 0.5)); drawTimeline(); drawEditor(); return; }
     const res = await post("/api/draft_update", { id: d.id, t0: d.t0, t1: d.t1, preview: false });
     if (res.error) add("sys error", res.error);
-    await syncItems(); // length change rebuilds the live page (exit timing)
+    await syncItems(); loadDrafts(); // length change rebuilds the live page (exit timing)
     applyTime(P.t);
   };
   window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
@@ -741,8 +860,9 @@ function drawEditor() {
     if (Array.isArray(v)) return `<label class="f">${LABELS[k] || k}</label><textarea data-f="${k}" rows="3">${esc(v.map(x => typeof x === "string" ? x : x.text).join("\n"))}</textarea>`;
     return `<label class="f">${LABELS[k] || k}</label><input data-f="${k}" value="${esc(v ?? "")}">`;
   }).join("");
-  box.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><b>${esc(d.template)}</b><span class="hint">${fmtT(d.t0)}–${fmtT(d.t1)}</span></div>
-    ${fields}<div class="row"><button class="btn primary" id="papply">Apply</button><button class="btn" id="pdel">Delete</button></div></div>`;
+  box.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><b>${esc(d.template)}</b><span class="tag ${d.state}">${{ draft: "Draft", rendered: "On the timeline", changed: "Changed, render to replace", removed: "Deleted in Resolve" }[d.state] || ""}</span><span class="hint">${fmtT(d.t0)}–${fmtT(d.t1)}</span></div>
+    ${fields}<div class="row"><button class="btn primary" id="papply">Apply</button>${d.state === "removed" ? `<button class="btn" id="pback">Put back as draft</button>` : ""}<button class="btn" id="pdel" title="${d.placed ? "Also removes its clip from the timeline" : ""}">Delete</button></div></div>`;
+  if ($("#pback")) $("#pback").onclick = async () => { await post("/api/draft_restore", { id: d.id }); await syncItems(); applyTime(P.t); loadDrafts(); };
   $("#papply").onclick = async () => {
     const props = {};
     box.querySelectorAll("[data-f]").forEach(el => {
@@ -757,7 +877,11 @@ function drawEditor() {
     await post("/api/draft_update", { id: d.id, props, preview: remotionOnly });
     await syncItems(); applyTime(P.t); loadDrafts();
   };
-  $("#pdel").onclick = async () => { await post("/api/draft_delete", { id: d.id }); P.sel = null; await syncItems(); applyTime(P.t); loadDrafts(); };
+  $("#pdel").onclick = async () => {
+    const b = $("#pdel");
+    if (d.placed && d.state !== "removed" && !b.classList.contains("sure")) { b.classList.add("sure"); b.textContent = "Delete from timeline?"; setTimeout(() => { if (b.isConnected) { b.classList.remove("sure"); b.textContent = "Delete"; } }, 2500); return; }
+    const x = await post("/api/draft_delete", { id: d.id }); if (x.error) { $("#phint").textContent = x.error; return; }
+    P.sel = null; await syncItems(); applyTime(P.t); loadDrafts(); };
 }
 
 // ---------------- clients (brand kits)
@@ -883,7 +1007,7 @@ async function loadSettings() {
   $("#motion_engine").value = st.motion_engine || "hyperframes"; pickChip("#enginechips", $("#motion_engine").value);
   $("#look").value = st.look || "clean"; pickChip("#setlookchips", $("#look").value); pickChip("#lookchips", $("#look").value);
   $("#savepath").textContent = st.save_dir || "~/Movies/ResolveMotion (default)";
-  if (s.paths?.root) $("#tree").innerHTML = `${esc(s.paths.root)}/<br>&nbsp;&nbsp;renders/ · final graphics (.mov)<br>&nbsp;&nbsp;assets/images · assets/icons<br>&nbsp;&nbsp;references/ · reference files and links<br>&nbsp;&nbsp;previews/ · preview frames and drafts`;
+  $("#tree").innerHTML = s.project ? `Open project: ${esc(s.project.folder)}/<br>&nbsp;&nbsp;renders/ · final graphics (.mov)<br>&nbsp;&nbsp;assets/ · images, icons, audio<br>&nbsp;&nbsp;references/ · reference files and links` : "";
   $("#ccState").textContent = s.claude_code ? "Claude found ✓" : "Claude not found";
   toggle();
 }
@@ -897,14 +1021,14 @@ $("#saveSettings").onclick = async () => {
   $("#setMsg").textContent = "Saved ✓"; loadSettings();
 };
 $("#pickDir").onclick = async () => {
-  const r = await post("/api/pick_folder", { current: $("#save_dir").value });
-  if (r.path) { $("#save_dir").value = r.path; await post("/api/settings", { save_dir: r.path }); $("#setMsg").textContent = "Folder saved ✓"; loadSettings(); loadRefs(); }
+  const r = await post("/api/pick_folder", { current: $("#save_dir").value, prompt: "Default folder for new projects" });
+  if (r.path) { $("#save_dir").value = r.path; await post("/api/settings", { save_dir: r.path }); $("#setMsg").textContent = "Folder saved ✓"; loadSettings(); }
   else if (r.error) $("#setMsg").textContent = r.error;
 };
-$("#openSave").onclick = () => post("/api/open_folder", { which: "root" });
+$("#openSave").onclick = () => post("/api/open_folder", { which: "save" });
 
-refresh().then((s) => { loadRefs(); loadDrafts(); pickChip("#lookchips", s?.settings?.look || "clean"); }); setInterval(refresh, 15000);
-if (["clients", "settings", "preview"].includes(location.hash.slice(1))) showTab(location.hash.slice(1));
+refresh().then((s) => { loadProjects(); loadChat(); loadRefs(); loadDrafts(); pickChip("#lookchips", s?.settings?.look || "clean"); }); setInterval(refresh, 15000);
+if (["chat", "clients", "settings", "preview"].includes(location.hash.slice(1))) showTab(location.hash.slice(1));
 </script>
 </body>
 </html>

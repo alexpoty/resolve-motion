@@ -23,7 +23,7 @@ Claude (Desktop / Code)  ──MCP stdio──►  amg.server  ──► resolve
 Основной рендер: Remotion (`remotion/`, React + TypeScript). `amg/remotion_render.py` пишет
 props (бренд-кит, текст, тайминги относительно начала графики), запускает
 `remotion render … --codec=prores --prores-profile=4444 --pixel-format=yuva444p10le`,
-мост импортирует .mov в Media Pool (`AMG/graphics`) и ставит на новую дорожку.
+мост импортирует .mov в Media Pool (папка с именем таймлайна) и ставит на новую дорожку.
 Шрифты: системные берутся как есть, Google Fonts скачиваются один раз в `remotion/public/fonts`.
 Fusion остаётся для эффектов внутри клипа спикера (карточка, наезд, размытие) и как запасной
 рендер (`renderer="fusion"`).
