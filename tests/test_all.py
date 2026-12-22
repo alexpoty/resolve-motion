@@ -980,6 +980,7 @@ def test_titles_are_made_without_claude():
     transcribe.words = lambda *a: [{"text": w, "start": i * .4, "end": i * .4 + .35} for i, w in enumerate(TALK)]
     rb.render_timeline_audio = lambda: "/x.wav"
     try:
+        bk.activate(rb.WORK_DIR, bk.DEFAULT["name"])  # an earlier test may leave its client selected
         projects.create(tempfile.mkdtemp())
         tl.tracks["audio"][0].append(FakeItem("voice", 86400, 86600))
         assert titles.state()["words"] == [] and titles.listen()
