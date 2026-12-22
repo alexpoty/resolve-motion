@@ -97,6 +97,72 @@ def patch(did: str, **fields) -> None:
         _save(items)
 
 
+def _drawn(d: dict) -> dict:
+    """Props ready to draw: a transition gets the frames around its cut."""
+    if d["template"] == "Cut":
+        from . import cuts
+        return cuts.prepare(d["props"], d["t0"], d["t1"])
+    return d["props"]
+
+
+def why(items: list) -> dict:
+    """{id: reason}: given with the graphic, or the plan's reason for the moment it covers."""
+    try:
+        with open(os.path.join(rb.project_paths()["previews"], "plan.json"), encoding="utf-8") as fh:
+            plan = json.load(fh).get("items", [])
+    except (OSError, ValueError):
+        plan = []
+    out = {}
+    for d in items:
+        text = d["props"].get("why")
+        if not text and d["template"] not in ("Subtitles", "Styled"):
+            best = max(plan, key=lambda p: min(d["t1"], float(p.get("end") or 0)) - max(d["t0"], float(p.get("start") or 0)), default=None)
+            if best and min(d["t1"], float(best.get("end") or 0)) - max(d["t0"], float(best.get("start") or 0)) > 0.4 * (d["t1"] - d["t0"]):
+                text = best.get("why")
+        if text:
+            out[d["id"]] = str(text)[:200]
+    return out
+
+
+def review(d: dict, kit: dict) -> dict:
+    """Six moments of a graphic over the real footage in one image, with automatic findings."""
+    from PIL import Image
+    from . import footage, layout
+    from . import hyperframes_render as hfr
+    if d["engine"] != "hyperframes":
+        raise rb.ResolveError("The review works for HyperFrames graphics")
+    dur = d["t1"] - d["t0"]
+    times = [min(0.12, dur * .1), min(0.35, dur * .25), min(0.9, dur * .45), dur * .6, dur * .85, dur - 0.08]
+    frames = hfr.render_stills(d["template"], _drawn(d), kit, d["size"][0], d["size"][1], dur, times)
+    video = footage.current_proxy()
+    back = footage.grab(video["path"], [d["t0"] + t for t in times], 270) if video else []
+    paths, found = rb.project_paths(), []
+    w, h = 270, round(270 * d["size"][1] / d["size"][0])
+    sheet = Image.new("RGB", (len(frames) * (w + 6), h), "white")
+    for i, fg in enumerate(frames):
+        small = fg.resize((w, h))
+        bg = (back[i].resize((w, h)) if i < len(back) else Image.new("RGB", (w, h), "#4a5054")).convert("RGBA")
+        sheet.paste(footage._label(Image.alpha_composite(bg, small).convert("RGB"), f"{d['t0'] + times[i]:.2f}s"), (i * (w + 6), 0))
+    # a scrim or a shadow is not an object: only solid parts count
+    a = frames[3].getchannel("A").resize((w, h)).point(lambda v: 255 if v > 190 else 0)
+    part = lambda box: sum(1 for v in a.crop(box).tobytes() if v) / max(1, (box[2] - box[0]) * (box[3] - box[1]))  # noqa: E731
+    full = d["template"] in ("Cut", "TitleCard", "Transition") or d["props"].get("covers") == "full"
+    if part((0, 0, w, h)) < 0.002:
+        found.append("Nothing is visible in the middle of the graphic")
+    if not full:
+        fb, ft = layout.face_zone(paths, d["t0"], d["t1"])
+        if part((int(w * .28), int(h * (1 - ft)), int(w * .72), int(h * (1 - fb)))) > 0.04:
+            found.append(f"It covers the face zone (y {fb:.2f}-{ft:.2f})")
+        edge = max(part((0, 0, 4, h)), part((w - 4, 0, w, h)))
+        if edge > 0.01 and part((0, 0, w, h)) < 0.5:
+            found.append("Something touches the left or right edge of the frame")
+        if part((0, int(h * .9), w, h)) > 0.02 and h > w:
+            found.append("Something sits in the bottom 10%, where the platform's buttons are")
+    out = os.path.join(paths["previews"], f"review_{d['id']}.jpg")
+    sheet.save(out, quality=88)
+    return {"image": out, "findings": found, "seconds": [round(d["t0"] + t, 2) for t in times]}
+
+
 def _still_time(dur: float) -> float:
     """A moment where the graphic is fully in (after the entrance, before the exit)."""
     return max(0.0, min(dur - 0.5, max(1.2, dur * 0.6)))
@@ -109,11 +175,11 @@ def make_preview(d: dict, kit: dict) -> str:
     from . import remotion_render as rr
     w, h = d["size"]
     dur = d["t1"] - d["t0"]
-    at = _still_time(dur)
+    at = dur / 2 if d["template"] in ("Cut", "Transition") else _still_time(dur)
     prev = rb.project_paths()["previews"]
     raw = os.path.join(prev, f"draft_{d['id']}_fg.png")
     if d["engine"] == "hyperframes":
-        hfr.render_still(d["template"], d["props"], kit, w, h, dur, at, raw)
+        hfr.render_still(d["template"], _drawn(d), kit, w, h, dur, at, raw)
     else:
         rr.render_still(d["template"], d["props"], kit, w, h, d["fps"], dur, at, raw)
     fg = Image.open(raw).convert("RGBA")
@@ -166,7 +232,7 @@ def set_look(look: str, reel: dict | None = None) -> int:
     with _lock:
         items = load()
         for d in items:
-            if d["template"] in hfr.TEMPLATES:
+            if d["template"] in hfr.TEMPLATES and d["template"] != "Cut":  # a transition has no text style
                 d["engine"] = "hyperframes"
                 d["props"]["look"] = look
                 if reel is not None:
@@ -239,7 +305,9 @@ def clear() -> int:
 def render_all(render_fn, progress=None) -> list:
     """render_fn(draft) -> result dict. Renders new and changed graphics one by one; they stay in the list."""
     results = []
+    from . import server as srv
     items = [d for d in load() if state(d) in ("draft", "changed")]
+    items.sort(key=lambda d: not srv.covers_frame(d))  # full-frame clips first, so text lands on a track above them
     for i, d in enumerate(items):
         if progress:
             progress(i, len(items), d)
@@ -255,11 +323,16 @@ def render_all(render_fn, progress=None) -> list:
 def live_dir(d: dict, kit: dict) -> str:
     """Build (or reuse) the HyperFrames page of a draft for live playback in the panel."""
     from . import hyperframes_render as hfr
-    tpl = os.path.join(hfr.HF_DIR, "templates.js")
-    ver = os.path.getmtime(tpl) if os.path.exists(tpl) else 0
-    key = hashlib.sha1(json.dumps([d["template"], d["props"], d["t1"] - d["t0"], d["size"], kit, ver],
+    files = ["templates.js", "motion.js", hfr.SCRIPTS.get(d["template"], "templates.js")]
+    ver = [os.path.getmtime(f) for f in (os.path.join(hfr.HF_DIR, x) for x in files) if os.path.exists(f)]
+    extra = None
+    if d["template"] == "Cut":  # follows the block when it is dragged, and a refreshed video
+        from . import footage
+        extra = [d["t0"], (footage.current_proxy() or {}).get("path")]
+    key = hashlib.sha1(json.dumps([d["template"], d["props"], d["t1"] - d["t0"], d["size"], kit, ver, extra],
                                   sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:10]
     dest = os.path.join(rb.project_paths()["previews"], "live", f"{d['id']}_{key}")
     if not os.path.exists(os.path.join(dest, "index.html")):
-        hfr.build_project(d["template"], d["props"], kit, d["size"][0], d["size"][1], d["t1"] - d["t0"], dest)
+        props = {**_drawn(d), "lite": True} if d["template"] == "Cut" else d["props"]
+        hfr.build_project(d["template"], props, kit, d["size"][0], d["size"][1], d["t1"] - d["t0"], dest)
     return dest

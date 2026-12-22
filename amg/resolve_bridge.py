@@ -279,6 +279,97 @@ def _audio_from_proxy(out_dir: str, name: str) -> str:
     return _to_wav(vid, os.path.join(out_dir, name + ".wav"))
 
 
+def footage_cuts() -> list:
+    """Edit points of the user's own clips on the open timeline, in seconds."""
+    tl = timeline()
+    a = int(tl.GetStartFrame())
+    out = set()
+    for i in range(1, int(tl.GetTrackCount("video")) + 1):
+        for it in tl.GetItemListInTrack("video", i) or []:
+            if not _is_ours(it):
+                out |= {int(it.GetStart()) - a, int(it.GetEnd()) - a}
+    return [round(f / fps(), 4) for f in sorted(out) if f > 0]
+
+
+def picture_signature() -> str:
+    """Changes when the user's clips are cut, moved or replaced; Motion's own graphics don't count."""
+    import hashlib
+    tl = timeline()
+    rows = []
+    for i in range(1, int(tl.GetTrackCount("video")) + 1):
+        for it in tl.GetItemListInTrack("video", i) or []:
+            if not _is_ours(it):
+                rows.append([i, int(it.GetStart()), int(it.GetEnd()), it.GetName(), clip_path(it)])
+    return hashlib.sha1(repr([tl.GetName(), rows]).encode()).hexdigest()[:16]
+
+
+def markers() -> list:
+    """Timeline markers: [{at_sec, color, name, note}]."""
+    f = fps()
+    return [{"at_sec": round(float(k) / f, 3), "color": v.get("color", ""), "name": v.get("name", ""), "note": v.get("note", "")}
+            for k, v in sorted((timeline().GetMarkers() or {}).items(), key=lambda x: float(x[0]))]
+
+
+def _codec(p, wanted: tuple) -> None:
+    """Pick the first render format and codec Resolve accepts. wanted: ((format, words in the codec name), ...)."""
+    formats = [str(v) for v in (p.GetRenderFormats() or {}).values()]
+    for fmt, words in wanted:
+        real = next((f for f in formats if f.lower() == fmt), fmt)
+        codecs = p.GetRenderCodecs(real) or {}
+        for k, v in codecs.items():
+            name = (str(k) + str(v)).lower().replace(" ", "").replace(".", "")
+            if any(w in name for w in words) and p.SetCurrentRenderFormatAndCodec(real, v):
+                return
+    raise ResolveError("Resolve offers no usable video format for this render")
+
+
+def render_range(t0: float, t1: float, out_dir: str, timeout: float = 900, from_zero: bool = False) -> str:
+    """Render a short piece of the timeline at full size without sound (frames for a transition).
+    from_zero: count MarkIn/MarkOut from 0 instead of the timeline's start timecode."""
+    require_target()
+    p, tl = project(), timeline()
+    os.makedirs(out_dir, exist_ok=True)
+    name = f"range_{int(time.time() * 1000)}"
+    w, h = resolution()
+    p.SetCurrentRenderMode(1)
+    _codec(p, (("mov", ("prores422hq", "prores422", "prores")), ("mov", ("dnxhr", "dnxhd")), ("mp4", ("h264", "264")),
+               ("mov", ("h264", "264"))))
+    start = 0 if from_zero else int(tl.GetStartFrame())
+    a, b = start + int(round(t0 * fps())), start + int(round(t1 * fps())) - 1
+    p.SetRenderSettings({"SelectAllFrames": False, "MarkIn": a, "MarkOut": b, "ExportVideo": True, "ExportAudio": False,
+                         "FormatWidth": w, "FormatHeight": h, "TargetDir": out_dir, "CustomName": name})
+    try:
+        return _run_job(p, out_dir, name, timeout)
+    finally:  # the Deliver page goes back to "entire timeline"
+        p.SetRenderSettings({"SelectAllFrames": True})
+
+
+def _run_job(p, out_dir: str, name: str, timeout: float) -> str:
+    job = p.AddRenderJob()
+    if not job:
+        raise ResolveError("AddRenderJob failed")
+    try:
+        p.StartRendering([job], False)
+        t0 = time.time()
+        while p.IsRenderingInProgress():
+            if time.time() - t0 > timeout:
+                p.StopRendering()
+                raise ResolveError("Resolve render timed out")
+            time.sleep(0.25)
+        st = p.GetRenderJobStatus(job) or {}
+        if str(st.get("JobStatus", "")).lower() not in ("complete", "completed"):
+            raise ResolveError(f"Render failed: {st}")
+    finally:
+        try:
+            p.DeleteRenderJob(job)
+        except Exception:
+            pass
+    files = sorted(glob.glob(os.path.join(out_dir, name + "*")))
+    if not files:
+        raise ResolveError("Render finished but no file found")
+    return files[0]
+
+
 def render_timeline_proxy(out_dir: str, max_side: int = 960, timeout: float = 1800) -> str:
     """Render the whole timeline to a small H.264 MP4 (video + audio) for the panel's live preview."""
     require_target()
@@ -299,29 +390,7 @@ def render_timeline_proxy(out_dir: str, max_side: int = 960, timeout: float = 18
         raise ResolveError(f"Could not set render format {fmt}")
     p.SetRenderSettings({"SelectAllFrames": True, "ExportVideo": True, "ExportAudio": True,
                          "FormatWidth": pw, "FormatHeight": ph, "TargetDir": out_dir, "CustomName": name})
-    job = p.AddRenderJob()
-    if not job:
-        raise ResolveError("AddRenderJob failed")
-    try:
-        p.StartRendering([job], False)
-        t0 = time.time()
-        while p.IsRenderingInProgress():
-            if time.time() - t0 > timeout:
-                p.StopRendering()
-                raise ResolveError("Preview video render timed out")
-            time.sleep(0.5)
-        st = p.GetRenderJobStatus(job) or {}
-        if str(st.get("JobStatus", "")).lower() not in ("complete", "completed"):
-            raise ResolveError(f"Render failed: {st}")
-    finally:
-        try:
-            p.DeleteRenderJob(job)
-        except Exception:
-            pass
-    files = sorted(glob.glob(os.path.join(out_dir, name + "*")))
-    if not files:
-        raise ResolveError("Render finished but no file found")
-    return files[0]
+    return _run_job(p, out_dir, name, timeout)
 
 
 # ------------------------------------------------------------- media pool
@@ -408,8 +477,8 @@ def _is_ours(it) -> bool:
     return False
 
 
-def free_track(t0: float, t1: float) -> int:
-    """Lowest video track above all of the user's footage that is empty between t0 and t1.
+def free_track(t0: float, t1: float, above: int = 0) -> int:
+    """Lowest video track above all of the user's footage (and above track `above`) that is empty between t0 and t1.
     Adds a new track on top only when every such track is busy (up to 100 tracks)."""
     tl = timeline()
     n = int(tl.GetTrackCount("video"))
@@ -424,7 +493,7 @@ def free_track(t0: float, t1: float) -> int:
             if not _is_ours(it):
                 footage_top = i
         busy[i] = spans
-    for i in range(footage_top + 1, n + 1):
+    for i in range(max(footage_top, above) + 1, n + 1):
         try:
             if tl.GetIsTrackLocked("video", i) or not tl.GetIsTrackEnabled("video", i):
                 continue

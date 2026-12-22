@@ -17,14 +17,16 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import references as refs_lib
 from . import drafts
 from . import brand as bk
 from . import engines
+from . import footage
 from . import projects
 from . import resolve_bridge as rb
+from . import subtitle_styles as subst
 
 PORT = 47821
 UI_DIR = os.path.join(os.path.dirname(__file__), "panel")
@@ -35,7 +37,7 @@ VID_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 
 DEFAULT_SETTINGS = {"engine": "subscription", "model_subscription": "", "model_api": "claude-opus-5-5",
                     "effort": "medium", "api_key": "", "image_dirs": "",
-                    "motion_engine": "hyperframes", "save_dir": "", "preview_first": True, "look": "clean"}
+                    "motion_engine": "hyperframes", "save_dir": "", "preview_first": True, "look": "clean", "quality": "pro"}
 
 
 def load_settings() -> dict:
@@ -81,23 +83,6 @@ def public_settings(s: dict) -> dict:
     return out
 
 
-def frame_sheet(video: str, out_dir: str, n: int = 12) -> str:
-    """Contact sheet of n frames (one image = far fewer tokens than n images)."""
-    from .audio import ffmpeg_exe
-    ff = ffmpeg_exe()
-    probe = subprocess.run([ff, "-i", video], capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
-    m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", probe)
-    dur = (int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))) if m else 10.0
-    fps = max(n / max(dur, 0.1), 0.05)
-    cols = 4 if n > 9 else 3
-    rows = (n + cols - 1) // cols
-    out = os.path.join(out_dir, os.path.splitext(os.path.basename(video))[0] + "_frames.jpg")
-    subprocess.run([ff, "-v", "error", "-y", "-i", video, "-vf",
-                    f"fps={fps:.4f},scale=360:-2,tile={cols}x{rows}:padding=6:color=white",
-                    "-frames:v", "1", "-q:v", "4", out], check=True)
-    return out
-
-
 class Session:
     """One chat conversation with one engine; jobs stream events to the UI."""
 
@@ -109,12 +94,12 @@ class Session:
         self.busy = False
 
     def get_engine(self, s: dict):
-        key = (s["engine"], s["model_subscription"], s["model_api"], s["effort"], s["api_key"])
+        key = (s["engine"], s["model_subscription"], s["model_api"], s["effort"], s["api_key"], s["quality"])
         if self.engine is None or key != self.engine_key:
             if s["engine"] == "api":
-                self.engine = engines.ApiEngine(s["model_api"], s["effort"], s["api_key"] or None)
+                self.engine = engines.ApiEngine(s["model_api"], s["effort"], s["api_key"] or None, quality=s["quality"])
             else:
-                self.engine = engines.SubscriptionEngine(rb.WORK_DIR, model=s["model_subscription"] or None)
+                self.engine = engines.SubscriptionEngine(rb.WORK_DIR, model=s["model_subscription"] or None, quality=s["quality"])
             self.engine_key = key
             self.attach_project()
         return self.engine
@@ -166,28 +151,6 @@ MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "
         ".mp4": "video/mp4", ".mov": "video/quicktime", ".m4v": "video/mp4"}
 
 
-def _proxy_dir():
-    return os.path.join(rb.project_paths()["previews"], "proxy")
-
-
-def current_proxy():
-    """Newest proxy video of the current timeline, if any."""
-    try:
-        tl = rb.timeline().GetName()
-    except Exception:
-        tl = None
-    d = _proxy_dir()
-    meta = os.path.join(d, "proxy.json")
-    try:
-        with open(meta, encoding="utf-8") as fh:
-            m = json.load(fh)
-        if m.get("timeline") == tl and os.path.exists(m["path"]):
-            return m
-    except Exception:
-        pass
-    return None
-
-
 def save_thumb(video: str) -> None:
     """Frame for the project card."""
     from .audio import ffmpeg_exe
@@ -235,26 +198,40 @@ def start_proxy():
 
     def work():
         try:
-            d = _proxy_dir()
-            old = current_proxy()
-            from . import server as srv
-            path, burnt = srv.render_clean_proxy(d)
-            tl = rb.timeline().GetName()
-            with open(os.path.join(d, "proxy.json"), "w", encoding="utf-8") as fh:
-                json.dump({"timeline": tl, "path": path, "made": time.strftime("%H:%M"), "graphics": burnt}, fh)
+            m = footage.make_proxy()
             try:
-                save_thumb(path)
+                save_thumb(m["path"])
             except Exception:
                 pass
-            if old and old["path"] != path and os.path.exists(old["path"]):
-                os.unlink(old["path"])
-            PROXY.update(path=path, timeline=tl)
+            PROXY.update(path=m["path"], timeline=m["timeline"])
         except Exception as e:
             PROXY["error"] = str(e)
         finally:
             PROXY["running"] = False
     threading.Thread(target=work, daemon=True).start()
     return True
+
+
+SAMPLE = "This is how your story starts. The main part stays clear and easy to follow. Now remember this!".split()
+
+
+def style_page(name: str, i: int) -> str:
+    """Small looping page that shows one subtitle style of a client."""
+    import hashlib
+    from . import hyperframes_render as hfr
+    kit = bk.load(rb.WORK_DIR, name)
+    style = subst.for_client(rb.WORK_DIR, name)["styles"][i]
+    ver = [os.path.getmtime(os.path.join(hfr.HF_DIR, x)) for x in ("motion.js", "subs.js")]
+    key = hashlib.sha1(json.dumps([style, load_settings()["look"], kit.get("keep_fonts"), kit.get("fonts"), kit.get("colors"), kit.get("text"), ver], sort_keys=True).encode()).hexdigest()[:12]
+    base = os.path.join(rb.WORK_DIR, "cache", "substyles")
+    dest = os.path.join(base, key)
+    if not os.path.exists(os.path.join(dest, "index.html")):
+        for old in sorted((os.path.join(base, x) for x in os.listdir(base)), key=os.path.getmtime)[:-60] if os.path.isdir(base) else []:
+            shutil.rmtree(old, ignore_errors=True)
+        words = [{"word": w, "start": 0.1 + k * 0.3, "end": 0.36 + k * 0.3} for k, w in enumerate(SAMPLE)]
+        chunks = subst.phrases(words, style, 0.0, 1.8, [[4.6, 9]], {"story", "clear", "remember"})
+        hfr.build_project("Styled", {"chunks": chunks, "style": style, "y": 0.5, "look": load_settings()["look"]}, kit, 1080, 900, 6.4, dest)
+    return dest
 
 
 def _kit_for(name):
@@ -290,7 +267,7 @@ NO_PROJECT_POST = ("/api/upload", "/api/chat", "/api/ref_", "/api/draft", "/api/
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.10"
+    server_version = "ResolveMotion/0.0.11"
 
     def log_message(self, *a):  # quiet
         pass
@@ -385,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             try:
-                m = current_proxy()
+                m = footage.current_proxy()
             except Exception:
                 pass
             try:
@@ -416,7 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                 items = drafts.with_state()
             except Exception as e:
                 items = []
-            return self._json({"drafts": items, "render": RENDER, "editable": drafts.EDITABLE})
+            return self._json({"drafts": items, "render": RENDER, "editable": drafts.EDITABLE, "why": drafts.why(items)})
         if u.path == "/api/refs":
             try:
                 return self._json({"refs": refs_lib.list_refs()})
@@ -429,6 +406,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "not allowed"}, 404)
             return self._file(path, "image/png" if ext == ".png" else "image/jpeg" if ext in (".jpg", ".jpeg")
                               else "image/webp" if ext == ".webp" else "image/gif")
+        if u.path.startswith("/substyle/"):  # /substyle/<client>/<n>/<file...>
+            parts = [unquote(x) for x in u.path.split("/")]
+            try:
+                base = os.path.realpath(style_page(parts[2], int(parts[3])))
+            except (KeyError, IndexError, ValueError):
+                return self._json({"error": "no style"}, 404)
+            f = os.path.realpath(os.path.join(base, "/".join(parts[4:]) or "index.html"))
+            if not f.startswith(base + os.sep) or not os.path.isfile(f):
+                return self._json({"error": "not found"}, 404)
+            return self._file(f, MIME.get(os.path.splitext(f)[1].lower(), "application/octet-stream"))
         if u.path == "/api/fonts":
             return self._json({"fonts": bk.find_fonts(parse_qs(u.query).get("q", [""])[0])})
         if u.path == "/api/stream":
@@ -526,6 +513,10 @@ class Handler(BaseHTTPRequestHandler):
             if SESSION.busy:
                 return self._json({"error": "Still working on the previous request"}, 409)
             msg = shown = (data.get("message") or "").strip()
+            d = drafts.get(data["about"]) if data.get("about") else None
+            if d:  # a button on one graphic in Preview
+                msg += (f"\n\n[This is about graphic {d['id']}: {d['template']}, {d['t0']}-{d['t1']} s. Change that graphic itself "
+                        "(update_draft, or delete_draft and make it again when it needs another kind of tool); leave the others alone.]")
             names = []
             refs, links, imgs = [], [], []
             for rid in data.get("refs", []):
@@ -608,7 +599,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"started": start_render_all()})
         if u.path == "/api/ref_link":
             try:
-                return self._json(refs_lib.add_link(data.get("url", ""), frame_sheet))
+                return self._json(refs_lib.add_link(data.get("url", ""), refs_lib.frame_sheet))
             except Exception as e:
                 return self._json({"error": str(e)}, 400)
         if u.path == "/api/ref_delete":
@@ -653,6 +644,17 @@ class Handler(BaseHTTPRequestHandler):
                     bk.activate(rb.WORK_DIR, data["name"])
                     projects.update(client=data["name"])
                 return self._json({"kit": kit})
+            except (KeyError, ValueError) as e:
+                return self._json({"error": str(e)}, 400)
+        if u.path == "/api/subtitle_styles":  # {name} = show, again = another set, active = choose one
+            try:
+                name = data["name"]
+                if not bk.is_saved(rb.WORK_DIR, name):
+                    return self._json({"styles": []})
+                subs = subst.for_client(rb.WORK_DIR, name, bool(data.get("again")))
+                if data.get("active") is not None:
+                    subs = subst.store(rb.WORK_DIR, name, {**subs, "active": int(data["active"])})
+                return self._json(subs)
             except (KeyError, ValueError) as e:
                 return self._json({"error": str(e)}, 400)
         if u.path == "/api/brand_delete":
@@ -719,7 +721,7 @@ class Handler(BaseHTTPRequestHandler):
         with open(tmp, "wb") as fh:
             fh.write(self._body())
         try:
-            return self._json(refs_lib.add_file(tmp, name, frame_sheet))
+            return self._json(refs_lib.add_file(tmp, name, refs_lib.frame_sheet))
         except Exception as e:
             return self._json({"error": f"Could not save the reference: {e}"}, 500)
 

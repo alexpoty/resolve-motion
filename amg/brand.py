@@ -153,6 +153,8 @@ def save(work_dir: str, name: str, settings: dict, base: str | None = None) -> d
     if not _SAFE.match(name):
         raise ValueError("Brand name: letters, digits, space, - and _ only")
     start = load(work_dir, base) if base else (load(work_dir, name) if name in list_brands(work_dir) else DEFAULT)
+    if base and base != name:
+        start.pop("subtitles", None)  # subtitle styles are made for one client only
     kit = deep_merge(start, settings)
     kit["name"] = name
     with open(os.path.join(_dir(work_dir), f"{name}.json"), "w", encoding="utf-8") as fh:

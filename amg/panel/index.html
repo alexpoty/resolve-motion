@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Resolve Motion v0.0.10</title>
+<title>Resolve Motion v0.0.11</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
@@ -133,8 +133,8 @@
 
   /* preview player */
   #tab-preview .scroll { display:flex; flex-direction:column; gap:10px; }
-  .pbar { display:flex; align-items:center; gap:8px; }
-  .pbar .t { font-family:ui-monospace, Menlo, monospace; font-size:12px; color:var(--dim); flex:1; }
+  .pbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .pbar .t { font-family:ui-monospace, Menlo, monospace; font-size:12px; color:var(--dim); flex:1; white-space:nowrap; }
   #stagewrap { display:flex; justify-content:center; }
   #pstage { position:relative; background:#0d0d0f; border-radius:10px; overflow:hidden; box-shadow:0 6px 24px rgba(0,0,0,.4); }
   #pstage video, #pstage .bgfill { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
@@ -204,6 +204,19 @@
   .blk.done { background:#13231c; border-color:#2a5a45; } .blk.changed { border-style:dashed; border-color:#4a80ff; } .blk.gone { opacity:.4; border-style:dashed; }
   .blk.done.sel, .blk.changed.sel, .blk.gone.sel { background:var(--acc); border-color:var(--acc); opacity:1; }
   .tag { font-size:10px; font-weight:600; border-radius:999px; padding:2px 8px; background:var(--raised); color:var(--dim); } .tag.rendered { color:var(--ok); } .tag.changed { color:var(--acc-hi); }
+  .blk.full { height:26px; background:#241a3f; border-color:#5a45a8; } .blk.full.done { background:#1b1f2c; border-color:#46598c; }
+  .phrases { display:flex; flex-direction:column; gap:4px; max-height:230px; overflow:auto; }
+  .phr { display:grid; grid-template-columns:52px 86px 1fr; gap:6px; align-items:center; } .phr .hint { font-size:10px; cursor:pointer; } .phr select { padding:5px 6px; font-size:12px; }
+  .why { color:var(--dim); font-size:12px; line-height:1.45; } .why b { color:var(--text); font-weight:600; }
+  .fixes { display:flex; flex-wrap:wrap; gap:6px; }
+  .fixes .btn { padding:5px 11px; font-size:11px; }
+  /* subtitle styles */
+  .substyles { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; }
+  .sub { padding:0; text-align:left; border:1px solid var(--line); border-radius:var(--r-card); overflow:hidden; background:linear-gradient(180deg, #141418, #0f0f12); color:var(--text); cursor:pointer; }
+  .sub.on { border-color:var(--acc); } .sub:hover { border-color:#3a3a44; } .sub.on:hover { border-color:var(--acc-hi); }
+  .sub .scr { position:relative; aspect-ratio:1080/900; overflow:hidden; background:linear-gradient(200deg, #77706a, #3b3a3f 60%, #26262b); }
+  .sub iframe { position:absolute; left:0; top:0; width:1080px; height:900px; border:0; transform-origin:0 0; pointer-events:none; background:transparent; }
+  .sub .cap { padding:8px 10px 10px; display:flex; flex-direction:column; gap:2px; } .sub .cap b { font-size:13px; letter-spacing:-.01em; }
   /* projects */
   .phead { display:flex; align-items:center; gap:8px; margin-bottom:14px; } .phead .welcome { flex:1; margin:0; }
   .projects { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:10px; }
@@ -235,7 +248,7 @@
       <button data-tab="projects" class="on">Projects</button><button data-tab="chat">Chat</button><button data-tab="preview">Preview</button><button data-tab="clients">Clients</button><button data-tab="settings">Settings</button>
     </div>
   </div>
-  <div class="statbar"><span id="where">connecting…</span><span id="sb_client">Client: —</span><span id="sb_look">Look: —</span><span>v0.0.10</span></div>
+  <div class="statbar"><span id="where">connecting…</span><span id="sb_client">Client: —</span><span id="sb_look">Look: —</span><span>v0.0.11</span></div>
 </header>
 <div id="target"><span id="tmsg"></span><button class="btn" id="tswitch">Open its timeline</button><button class="btn" id="tuse">Use this timeline</button></div>
 
@@ -264,6 +277,8 @@
         <div class="hint" style="margin:-6px 0 12px;font-size:12px">Pick a tile or type a request. Drop references or a reel link anywhere in this window.</div>
         <div class="tiles">
           <button class="tile" data-q="Design the whole video on the timeline as an expert video in the active style: hook, key phrases, lists, numbers, name plate."><span class="ic">✦</span><b>Design the video</b><span>Hook, phrases, lists and numbers from speech</span></button>
+          <button class="tile" data-q="Add transitions at my timeline markers, made from the footage itself. Choose the type that fits each cut and tell me why. If there are no markers, suggest 3-5 cuts and ask me first."><span class="ic">⇄</span><b>Transitions</b><span>At your timeline markers, from the real frames</span></button>
+          <button class="tile" data-q="Make subtitles for the whole video in this client's active subtitle style, with a hook, key words and accents on the strongest phrases."><span class="ic">≡</span><b>Subtitles</b><span>In the client's own animated style</span></button>
           <button class="tile" data-q="Make only key-phrase pills from the speech, nothing else."><span class="ic">▭</span><b>Pills only</b><span>Key phrases with highlighted words</span></button>
           <button class="tile" data-q="Find images and icons for the spoken keywords and place them with animation."><span class="ic">▣</span><b>Images for keywords</b><span>Photos and icons for what is said</span></button>
           <button class="tile" data-q="Study the selected references and build a brand kit for this client: colors, fonts, motion."><span class="ic">◐</span><b>Style from references</b><span>Client colors, fonts and motion</span></button>
@@ -312,6 +327,13 @@
     <div class="scroll">
       <h3>Clients</h3>
       <div class="brands" id="brands"></div>
+
+      <div id="subbox" style="display:none">
+        <h3>Subtitle styles</h3>
+        <div class="substyles" id="substyles"></div>
+        <div class="row" style="margin-top:10px"><button class="btn" id="subagain" title="Free, made on this Mac from the client's colors and fonts">Make another set</button><button class="btn" id="subai" title="Claude studies the client and designs three styles. Uses your Claude limit once.">Design with Claude</button><span class="hint" id="submsg"></span></div>
+        <div class="hint" style="margin-top:6px">Click a style to use it for this client. Every style has a hook, a main and an accent part.</div>
+      </div>
 
       <h3 id="edtitle">Quick settings</h3>
       <label class="f">Name</label><input id="b_name" placeholder="e.g. Smile Clinic">
@@ -374,6 +396,10 @@
       </div>
       <input id="save_dir" type="hidden">
 
+      <h3>Quality</h3>
+      <div class="chips" id="qualitychips"><button class="chip" data-v="pro">Pro · designs its own scenes</button><button class="chip" data-v="fast">Fast · ready templates</button></div>
+      <div class="hint" style="margin-top:6px">Pro studies every shot, looks for examples on the topic, designs scenes for this video and checks its own work. It uses noticeably more of your Claude limit. Example search works with the Claude subscription.</div>
+      <input id="quality" type="hidden">
       <h3>Preview</h3>
       <label class="toggle"><input type="checkbox" id="preview_first"> Preview before render: graphics appear as drafts you can edit, then “Render all”</label>
       <h3>Graphics style</h3>
@@ -531,7 +557,10 @@ const TOOL_NAMES = {
   transcribe_words: "Listening to speech", timeline_info: "Reading timeline", resolve_status: "Checking Resolve",
   find_images: "Searching images", place_image: "Placing image", preview_graphic: "Making preview", preview_frame: "Checking a frame",
   brand_save: "Saving style", brand_use: "Applying style", brand_show: "Reading style", list_fonts: "Picking fonts",
-  analyze_audio: "Analyzing audio", project_folder: "Project folder",
+  analyze_audio: "Analyzing audio", project_folder: "Project folder", analyze_footage: "Watching the footage", save_shot_notes: "Noting what each shot shows",
+  timeline_markers: "Reading your markers", craft_guide: "Opening the design handbook", plan_graphics: "Planning the graphics", add_reference: "Studying an example",
+  WebSearch: "Looking for examples", WebFetch: "Reading a page", review_graphic: "Checking its own work", eg_scene: "Designing a scene", eg_cut: "Building a transition",
+  eg_subtitles: "Making subtitles", subtitle_styles: "Reading subtitle styles", save_subtitle_styles: "Saving subtitle styles", update_draft: "Fixing a graphic",
 };
 const toolLabel = n => { n = (n || "").replace(/^mcp__resolve-motion__/, ""); return TOOL_NAMES[n] || (n.startsWith("eg_") ? "Making graphics" : "Working"); };
 
@@ -539,7 +568,7 @@ function setBusy(b) {
   busy = b; const s = $("#send");
   s.classList.toggle("stop", b); s.textContent = b ? "■" : "↑"; s.title = b ? "Stop" : "Send (Enter)";
 }
-async function send(text) {
+async function send(text, about) {
   if (busy) return post("/api/cancel");
   text = (text ?? $("#input").value).trim();
   if (!window._status?.project) { showTab("projects"); return pmsg("Create or open a project first"); }
@@ -548,7 +577,7 @@ async function send(text) {
   const names = library.filter(r => selected.has(r.id)).map(r => r.name);
   add("msg me", text + (names.length ? `\n📎 ${names.join(", ")}` : ""));
   $("#input").value = ""; grow();
-  const r = await post("/api/chat", { message: text, refs: ids });
+  const r = await post("/api/chat", { message: text, refs: ids, about });
   selected.clear(); drawRefs();
   if (r.error) return add("sys error", r.error);
   listen(r.job);
@@ -722,9 +751,12 @@ async function openPreview() {
   await syncItems();
   tick(true);
 }
+const isFull = d => ["Cut", "TitleCard", "Transition"].includes(d.template) || (d.template === "Scene" && d.props.covers === "full");
+const TNAMES = { Cut: "Transition", Styled: "Subtitles", Kinetic: "Kinetic text", ImageCard: "Image", TitleCard: "Title card", LowerThird: "Name plate", BigWord: "Big word" };
+const tname = d => d.template === "Scene" ? (d.props.title || "Scene") : d.template === "Cut" ? `Transition · ${d.props.style}` : d.template === "Styled" ? `Subtitles · ${d.props.style?.name || ""}` : TNAMES[d.template] || d.template;
 async function syncItems() {
   const r = await api("/api/drafts"); EDITABLE = r.editable || EDITABLE;
-  P.items = r.drafts || [];
+  P.items = r.drafts || []; P.why = r.why || {};
   P.dur = Math.max(P.video?.duration || 0, ...P.items.map(d => d.t1), 1);
   const [w, h, k] = stageSize(), st = $("#pstage");
   const seen = new Set();
@@ -739,12 +771,13 @@ async function syncItems() {
     if (d.engine === "hyperframes") {
       el = document.createElement("iframe"); el.className = "ov";
       el.src = `/live/${d.id}/index.html?r=${d.rev || 0}`;
-      el.style.width = P.size[0] + "px"; el.style.height = P.size[1] + "px"; el.style.transform = `scale(${k})`;
+      el.style.width = P.size[0] + "px"; el.style.height = P.size[1] + "px"; el.style.transform = `scale(${k * 1.003})`;
       el.setAttribute("scrolling", "no");
     } else {
       el = document.createElement("img"); el.className = "ov";
       if (d.overlay) el.src = "/api/file?path=" + encodeURIComponent(d.overlay);
     }
+    el.style.zIndex = isFull(d) ? 1 : 2;  // text and subtitles stay above full-frame graphics
     st.appendChild(el);
     P.ov[d.id] = { el, key };
   });
@@ -811,11 +844,11 @@ function drawTimeline() {
   for (let i = 0; i < n; i++) { const r = document.createElement("div"); r.className = "lane"; L.appendChild(r); }
   P.items.forEach(d => {
     const b = document.createElement("div");
-    b.className = "blk" + (d.id === P.sel ? " sel" : "") + (d.engine !== "hyperframes" ? " rem" : "") + ({ rendered: " done", changed: " changed", removed: " gone" }[d.state] || "");
+    b.className = "blk" + (d.id === P.sel ? " sel" : "") + (isFull(d) ? " full" : "") + (d.engine !== "hyperframes" ? " rem" : "") + ({ rendered: " done", changed: " changed", removed: " gone" }[d.state] || "");
     b.style.left = (d.t0 / P.dur * 100) + "%"; b.style.width = Math.max(0.5, (d.t1 - d.t0) / P.dur * 100) + "%";
     const txt = EDITABLE[d.template]?.map(k => d.props[k]).find(v => typeof v === "string" && v) || "";
-    b.innerHTML = `<span class="hdl hl"></span>${esc(d.template)}${txt ? " · " + esc(txt) : ""}<span class="hdl hr"></span>`;
-    b.title = `${d.template} ${fmtT(d.t0)}–${fmtT(d.t1)}`;
+    b.innerHTML = `<span class="hdl hl"></span>${esc(tname(d))}${txt ? " · " + esc(txt) : ""}<span class="hdl hr"></span>`;
+    b.title = `${tname(d)} ${fmtT(d.t0)}–${fmtT(d.t1)}`;
     b.onpointerdown = e => dragBlock(e, d, b);
     L.children[lanes[d.id]].appendChild(b);
   });
@@ -852,6 +885,49 @@ function dragBlock(e, d, b) {
   };
   window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
 }
+const CUTS = { whip: "Whip", zoom: "Zoom", push: "Push", shape: "Shape", slats: "Slats", match: "Match", roll: "Roll", light: "Light", focus: "Focus" };
+function cutFields(d) {
+  if (d.template !== "Cut") return "";
+  const opt = (o, v) => Object.entries(o).map(([k, l]) => `<option value="${k}"${k === v ? " selected" : ""}>${l}</option>`).join("");
+  return `<div class="grid3"><div><label class="f">Type</label><select data-f="style">${opt(CUTS, d.props.style)}</select></div>
+    <div><label class="f">Direction</label><select data-f="direction">${opt({ left: "Left", right: "Right", up: "Up", down: "Down" }, d.props.direction)}</select></div></div>`;
+}
+// subtitles: style of the client, role and text of every phrase
+let subStyles = {};
+function subFields(d) {
+  if (d.template !== "Styled") return "";
+  const client = window._status?.active_brand, cur = d.props.style?.name;
+  if (client && !subStyles[client]) {
+    subStyles[client] = [];
+    post("/api/subtitle_styles", { name: client }).then(r => { subStyles[client] = r.styles || []; if (P.sel === d.id) drawEditor(); });
+  }
+  const names = [...new Set([cur, ...(subStyles[client] || []).map(s => s.name)])].filter(Boolean);
+  const roles = c => ["hook", "main", "accent"].map(r => `<option value="${r}"${r === c.role ? " selected" : ""}>${r[0].toUpperCase() + r.slice(1)}</option>`).join("");
+  return `<label class="f">Style</label><select id="substyle">${names.map(n => `<option${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>
+    <label class="f">Phrases</label><div class="phrases">${d.props.chunks.map((c, i) => `<div class="phr" data-i="${i}"><span class="hint" data-t="${c.start}">${fmtT(d.t0 + c.start)}</span>
+      <select>${roles(c)}</select><input value="${esc(c.words.map(w => w.t).join(" "))}"></div>`).join("")}</div>`;
+}
+function readSubs(d) {
+  const chunks = d.props.chunks.map((c, i) => {
+    const row = $(`#pedit .phr[data-i="${i}"]`), text = row.querySelector("input").value.trim().split(/\s+/).filter(Boolean), old = c.words;
+    const step = (c.end - c.start) / Math.max(1, text.length), wasKey = t => old.some(w => w.key && w.t.toLowerCase() === t.toLowerCase());
+    // same number of words: keep their spoken times; otherwise spread the new words over the phrase
+    const words = text.map((t, k) => text.length === old.length ? { ...old[k], t }
+      : { t, start: +(c.start + k * step).toFixed(3), end: +(c.start + (k + 1) * step).toFixed(3), ...(wasKey(t) ? { key: true } : {}) });
+    return { ...c, role: row.querySelector("select").value, words };
+  }).filter(c => c.words.length);
+  const st = (subStyles[window._status?.active_brand] || []).find(s => s.name === $("#substyle").value);
+  return { chunks, ...(st ? { style: st } : {}) };
+}
+// one-click requests about the selected graphic; Claude redraws only this one
+function fixes(d) {
+  if (d.template === "Cut") return [["Another transition", "This transition doesn't fit. Look at both shots again and choose a better type."]];
+  if (["Styled", "Subtitles"].includes(d.template)) return [["More accents", "Add accents to the strongest phrases in the subtitles."], ["Calmer", "Make the subtitles calmer: fewer accents and key words."]];
+  const full = isFull(d);
+  return [full ? ["No background", "Remove the background: show this over the footage instead."] : ["Add background", "Give this moment its own full background that fits its meaning."],
+    ...(d.props.three ? [["Without 3D", "Redo this without 3D."]] : [["Make 3D", "Redo this as a 3D scene, if there is an object or mechanism that 3D explains better. If not, tell me why."]]),
+    ["Simpler", "Make this simpler: one hero, less text, one movement."], ["Another idea", "Show the same thought with a completely different visual idea."]];
+}
 function drawEditor() {
   const box = $("#pedit"); const d = P.items.find(x => x.id === P.sel);
   if (!d) { box.innerHTML = ""; return; }
@@ -860,10 +936,14 @@ function drawEditor() {
     if (Array.isArray(v)) return `<label class="f">${LABELS[k] || k}</label><textarea data-f="${k}" rows="3">${esc(v.map(x => typeof x === "string" ? x : x.text).join("\n"))}</textarea>`;
     return `<label class="f">${LABELS[k] || k}</label><input data-f="${k}" value="${esc(v ?? "")}">`;
   }).join("");
-  box.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><b>${esc(d.template)}</b><span class="tag ${d.state}">${{ draft: "Draft", rendered: "On the timeline", changed: "Changed, render to replace", removed: "Deleted in Resolve" }[d.state] || ""}</span><span class="hint">${fmtT(d.t0)}–${fmtT(d.t1)}</span></div>
-    ${fields}<div class="row"><button class="btn primary" id="papply">Apply</button>${d.state === "removed" ? `<button class="btn" id="pback">Put back as draft</button>` : ""}<button class="btn" id="pdel" title="${d.placed ? "Also removes its clip from the timeline" : ""}">Delete</button></div></div>`;
+  box.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><b>${esc(tname(d))}</b><span class="tag ${d.state}">${{ draft: "Draft", rendered: "On the timeline", changed: "Changed, render to replace", removed: "Deleted in Resolve" }[d.state] || ""}</span><span class="hint">${fmtT(d.t0)}–${fmtT(d.t1)}</span></div>
+    ${P.why?.[d.id] ? `<div class="why"><b>Why:</b> ${esc(P.why[d.id])}</div>` : ""}${cutFields(d)}${subFields(d)}${fields}
+    ${d.state === "removed" ? "" : `<div class="fixes">${fixes(d).map(([l, q]) => `<button class="btn fix" data-q="${esc(q)}">${l}</button>`).join("")}</div>`}
+    <div class="row">${fields || ["Cut", "Styled"].includes(d.template) ? `<button class="btn primary" id="papply">Apply</button>` : ""}${d.state === "removed" ? `<button class="btn" id="pback">Put back as draft</button>` : ""}<button class="btn" id="pdel" title="${d.placed ? "Also removes its clip from the timeline" : ""}">Delete</button></div></div>`;
   if ($("#pback")) $("#pback").onclick = async () => { await post("/api/draft_restore", { id: d.id }); await syncItems(); applyTime(P.t); loadDrafts(); };
-  $("#papply").onclick = async () => {
+  $$("#pedit .fix").forEach(b => b.onclick = () => { if (busy) { $("#phint").textContent = "Claude is still working on the previous request."; return; } pausePreview(); showTab("chat"); send(b.dataset.q, d.id); });
+  $$("#pedit .phr .hint").forEach(x => x.onclick = () => seek(d.t0 + Number(x.dataset.t) + 0.6));
+  if ($("#papply")) $("#papply").onclick = async () => {
     const props = {};
     box.querySelectorAll("[data-f]").forEach(el => {
       const k = el.dataset.f, old = d.props[k];
@@ -872,6 +952,7 @@ function drawEditor() {
         props[k] = lines.map((t, i) => typeof old[i] === "object" && old[i] ? { ...old[i], text: t } : (typeof old[0] === "object" ? { text: t } : t));
       } else props[k] = typeof old === "number" ? Number(el.value) : el.value;
     });
+    if (d.template === "Styled") Object.assign(props, readSubs(d));
     const remotionOnly = d.engine !== "hyperframes";
     $("#papply").textContent = "Applying…";
     await post("/api/draft_update", { id: d.id, props, preview: remotionOnly });
@@ -933,7 +1014,36 @@ async function loadClients(select) {
     $("#fontlist").innerHTML = (f.fonts || []).map(x => `<option value="${esc(x.family)}">${esc(x.styles.join(", "))}</option>`).join("");
   }
 }
+let subRaf = 0;
+async function loadSubs(name, body = {}) {
+  const saved = (window._status?.saved_brands || []).includes(name), box = $("#subbox");
+  box.style.display = saved ? "" : "none"; cancelAnimationFrame(subRaf); $("#substyles").innerHTML = ""; if (!saved) return;
+  const r = await post("/api/subtitle_styles", { name, ...body }); subStyles[name] = r.styles || [];
+  if (r.error) { $("#submsg").textContent = r.error; return; }
+  if (editing !== name) return;
+  $("#substyles").innerHTML = "";
+  (r.styles || []).forEach((s, i) => {
+    const b = document.createElement("button"); b.className = "sub" + (i === r.active ? " on" : ""); b.title = s.note || "";
+    b.innerHTML = `<div class="scr"><iframe scrolling="no" tabindex="-1" src="/substyle/${encodeURIComponent(name)}/${i}/index.html?v=${r.take}-${Date.now()}"></iframe></div><div class="cap"><b>${esc(s.name)}</b><span class="hint">${i === r.active ? "In use" : "Click to use"}</span></div>`;
+    b.onclick = () => loadSubs(name, { active: i });
+    $("#substyles").appendChild(b);
+  });
+  const t0 = performance.now();
+  const loop = now => {
+    if (!$("#tab-clients").classList.contains("on")) return;
+    $$("#substyles .scr").forEach(x => { const f = x.firstChild; f.style.transform = `scale(${x.clientWidth / 1080})`; try { f.contentWindow.__timelines?.main?.seek(((now - t0) / 1000) % 6.4, false); } catch (e) {} });
+    subRaf = requestAnimationFrame(loop);
+  };
+  subRaf = requestAnimationFrame(loop);
+}
+$("#subagain").onclick = () => { $("#submsg").textContent = ""; loadSubs(editing, { again: true }); };
+$("#subai").onclick = async () => {
+  if (!window._status?.project) return $("#submsg").textContent = "Open a project first";
+  if (editing !== window._status.active_brand) await post("/api/brand/use", { name: editing });
+  showTab("chat"); send("Design three subtitle styles for this client: different from each other, clearly this client's own. Look at the client's site or references if there are any, then save them.");
+};
 function editKit(k) {
+  loadSubs(k.name);
   kit = k; editing = k.name; $("#b_name").value = k.name; $("#edtitle").textContent = k.name === "clean_pills" ? "No client · graphics take colors & fonts from the reel (or the Clean/Trend look). Fields below are the fallback." : "Quick settings · " + k.name;
   $$("[data-k]").forEach(el => { let v = getK(k, el.dataset.k); if (el.dataset.type === "list") v = (v || []).join(", "); el.value = v ?? ""; });
   pickChip("#motionchips", k.motion?.in === "spring" || k.motion?.in === "smooth" || k.motion?.in === "fade" ? k.motion.in : "premium");
@@ -989,8 +1099,9 @@ $("#brandLinks").onclick = async () => {
 };
 
 // ---------------- settings
-const FIELDS = ["model_subscription", "model_api", "effort", "api_key", "image_dirs", "motion_engine", "save_dir", "look"];
+const FIELDS = ["model_subscription", "model_api", "effort", "api_key", "image_dirs", "motion_engine", "save_dir", "look", "quality"];
 chipGroup("#enginechips", v => $("#motion_engine").value = v);
+chipGroup("#qualitychips", v => $("#quality").value = v);
 chipGroup("#setlookchips", v => $("#look").value = v);
 chipGroup("#lookchips", async v => {
   const r = await post("/api/drafts_look", { look: v });
@@ -1005,6 +1116,7 @@ async function loadSettings() {
   FIELDS.forEach(k => $("#" + k).value = st[k] || "");
   $("#preview_first").checked = st.preview_first !== false;
   $("#motion_engine").value = st.motion_engine || "hyperframes"; pickChip("#enginechips", $("#motion_engine").value);
+  $("#quality").value = st.quality || "pro"; pickChip("#qualitychips", $("#quality").value);
   $("#look").value = st.look || "clean"; pickChip("#setlookchips", $("#look").value); pickChip("#lookchips", $("#look").value);
   $("#savepath").textContent = st.save_dir || "~/Movies/ResolveMotion (default)";
   $("#tree").innerHTML = s.project ? `Open project: ${esc(s.project.folder)}/<br>&nbsp;&nbsp;renders/ · final graphics (.mov)<br>&nbsp;&nbsp;assets/ · images, icons, audio<br>&nbsp;&nbsp;references/ · reference files and links` : "";

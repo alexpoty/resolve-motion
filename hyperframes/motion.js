@@ -1,0 +1,186 @@
+// Resolve Motion: the motion toolkit used by custom scenes, real-frame transitions and subtitle styles.
+// Everything is driven by one paused GSAP timeline, so any frame can be drawn on its own.
+window.Motion = function (P, K) {
+  const W = P.width, H = P.height, D = P.duration, s = Math.min(W, H) / 1080;
+  const stage = document.getElementById("stage");
+  const plugins = [window.CustomEase, window.DrawSVGPlugin, window.MorphSVGPlugin].filter(Boolean);
+  if (plugins.length) gsap.registerPlugin(...plugins);
+  const tl = gsap.timeline({ paused: true });
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+
+  // seeded: the same frame always looks the same
+  let seed = 0x9e3779b9;
+  const rand = (a = 0, b = 1) => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return a + ((t ^ t >>> 14) >>> 0) / 4294967296 * (b - a); };
+  Math.random = () => rand();
+
+  // ---------------------------------------------------------------- color
+  const rgb = (c) => { let h = String(c).replace("#", ""); if (h.length === 3) h = h.replace(/./g, "$&$&"); const n = parseInt(h.slice(0, 6), 16) || 0; return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+  const hex = (a) => "#" + a.map((v) => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, "0")).join("");
+  const mix = (a, b, t) => { const x = rgb(a), y = rgb(b); return hex(x.map((v, i) => v + (y[i] - v) * t)); };
+  const alpha = (c, a) => `rgba(${rgb(c).join(",")},${a})`;
+  const lum = (c) => { const v = rgb(c).map((x) => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+  const bright = (c) => { const v = rgb(c); return (.299 * v[0] + .587 * v[1] + .114 * v[2]) / 255; };
+  const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+  // move a color toward black/white until it is dark/bright enough to sit under text
+  const toBright = (c, max) => { let t = 0, o = c; while (bright(o) > max && t < 1) { t += .04; o = mix(c, "#000000", t); } return o; };
+  const toLight = (c, min) => { let t = 0, o = c; while (bright(o) < min && t < 1) { t += .04; o = mix(c, "#ffffff", t); } return o; };
+
+  const T = (P.look === "reel" && P.reel && P.reel.theme) || {};
+  const C = { accent: T.accent || K.colors.accent, surface: K.colors.surface, light: K.colors.text || "#ffffff", dark: K.colors.text_dark || "#111114",
+    ground: K.colors.background || "#ffffff", palette: K.colors.palette || [] };
+  C.onAccent = contrast(C.accent, "#ffffff") >= contrast(C.accent, "#111114") ? "#ffffff" : "#111114";
+  // accent as text: strong enough on a dark or a light ground
+  C.accentOn = (ground) => { let c = C.accent, t = 0; const to = lum(ground) > .4 ? "#000000" : "#ffffff"; while (contrast(c, ground) < 3.2 && t < .9) { t += .06; c = mix(C.accent, to, t); } return c; };
+  const F = { text: `'${T.textFont || K.fonts.sans.family}','Inter',system-ui,sans-serif`, display: `'${T.accentFont || (K.fonts.display || K.fonts.sans).family}','${K.fonts.sans.family}',sans-serif` };
+  const r = document.documentElement.style;
+  Object.entries({ "--accent": C.accent, "--on-accent": C.onAccent, "--surface": C.surface, "--light": C.light, "--dark": C.dark, "--ground": C.ground, "--font": F.text, "--display": F.display, "--u": `${s}px` }).forEach(([k, v]) => r.setProperty(k, v));
+
+  // ---------------------------------------------------------------- easing by role
+  const CE = window.CustomEase;
+  const ease = {
+    arrive: CE ? CE.create("rmArrive", "M0,0 C0.12,0.72 0.18,1 1,1") : "expo.out",     // fast in, long landing
+    settle: CE ? CE.create("rmSettle", "M0,0 C0.2,0.9 0.28,1.035 0.52,1.012 0.7,1 0.8,1 1,1") : "power3.out", // a breath of weight, no bounce
+    soft: "power3.out", move: "power2.inOut", swing: "power3.inOut", leave: "power3.in", linear: "none",
+  };
+
+  // ---------------------------------------------------------------- blur that follows speed
+  let fid = 0;
+  function smear(node, axis) {
+    const id = "sm" + (++fid);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("width", 0); svg.setAttribute("height", 0); svg.style.position = "absolute";
+    svg.innerHTML = `<filter id="${id}" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="0 0"/></filter>`;
+    document.body.appendChild(svg);
+    const g = svg.querySelector("feGaussianBlur");
+    return (v) => { const b = Math.min(v, 40 * s); if (b < .6) { node.style.filter = ""; return; } g.setAttribute("stdDeviation", axis === "x" ? `${b} 0` : axis === "y" ? `0 ${b}` : `${b * .6} ${b * .6}`); node.style.filter = `url(#${id})`; };
+  }
+  // travel with motion blur: M.travel(el, {x:[-400,0], y, scale, rotate}, at, dur, ease)
+  function travel(node, v, at = 0, dur = .5, e = "arrive", o = {}) {
+    node = q(node); const fn = gsap.parseEase(ease[e] || e), keys = Object.keys(v);
+    const dx = v.x ? Math.abs(v.x[1] - v.x[0]) : 0, dy = v.y ? Math.abs(v.y[1] - v.y[0]) : 0, ds = v.scale ? Math.abs(v.scale[1] - v.scale[0]) * 300 * s : 0;
+    const set = smear(node, ds > Math.max(dx, dy) ? "both" : dx >= dy ? "x" : "y"), reach = Math.max(dx, dy, ds), c = { p: 0 };
+    const val = (p) => { const k = fn(p), out = {}; keys.forEach((n) => { out[n] = v[n][0] + (v[n][1] - v[n][0]) * k; }); return out; };
+    const draw = () => { const p = c.p, h = .5 / (60 * dur); gsap.set(node, val(p)); set(o.blur === 0 ? 0 : Math.abs(fn(clamp(p + h)) - fn(clamp(p - h))) * reach * .32 * (o.blur || 1)); };
+    gsap.set(node, val(0));
+    tl.fromTo(c, { p: 0 }, { p: 1, duration: dur, ease: "none", onUpdate: draw, immediateRender: false }, at);
+    if (o.fade) tl.fromTo(node, { opacity: 0 }, { opacity: 1, duration: Math.min(.12, dur * .3), ease: "none" }, at);
+    return at + dur;
+  }
+
+  // ---------------------------------------------------------------- text
+  const q = (n) => typeof n === "string" ? stage.querySelector(n) : n;
+  const joined = /[\u0590-\u08FF\u0900-\u0DFF]/;  // scripts whose letters must stay in one piece
+  function split(node, by = "words", masked = false) {
+    node = q(node); const parts = [];
+    const wrap = (text, style) => { const i = document.createElement("span"); i.style.cssText = "display:inline-block;will-change:transform;" + (style || ""); i.textContent = text; parts.push(i);
+      if (!masked) return i; const m = document.createElement("span"); m.style.cssText = "display:inline-block;overflow:hidden;vertical-align:top;padding:.12em .06em .2em;margin:-.12em -.06em -.2em"; m.appendChild(i); return m; };
+    const walk = (n) => [...n.childNodes].forEach((c) => {
+      if (c.nodeType === 1) return walk(c);
+      if (c.nodeType !== 3 || !c.textContent.trim()) return;
+      const f = document.createDocumentFragment();
+      c.textContent.split(/(\s+)/).forEach((w) => {
+        if (!w) return; if (/^\s+$/.test(w)) return f.appendChild(document.createTextNode(" "));
+        if (by === "chars" && !joined.test(w)) { const b = document.createElement("span"); b.style.cssText = "display:inline-block;white-space:nowrap"; [...w].forEach((ch) => b.appendChild(wrap(ch))); f.appendChild(b); } else f.appendChild(wrap(w));
+      });
+      c.replaceWith(f);
+    });
+    walk(node); return parts;
+  }
+  // text entrances. Returns the moment the text has landed; after that it stays still.
+  function reveal(node, how = "mask", at = 0, o = {}) {
+    node = q(node);
+    if (node.ownerSVGElement) { tl.fromTo(node, { opacity: 0, filter: `blur(${9 * s}px)` }, { opacity: 1, filter: "blur(0px)", duration: .28, ease: "power1.out" }, at); return at + .28; } // svg text can't hold spans
+    const each = o.each, end = (n, st, d) => at + st * Math.max(0, n - 1) + d;
+    if (how === "blur") { const w = split(node), st = each ?? .07; tl.fromTo(w, { opacity: 0, filter: `blur(${9 * s}px)` }, { opacity: 1, filter: "blur(0px)", duration: .22, ease: "power1.out", stagger: st }, at); return end(w.length, st, .22); }
+    if (how === "ink") { const w = split(node), st = each ?? .085; tl.fromTo(w, { opacity: .16 }, { opacity: 1, duration: .16, ease: "none", stagger: st }, at); return end(w.length, st, .16); }
+    if (how === "chars") { const w = split(node, "chars"), st = each ?? Math.min(.045, .6 / w.length); tl.fromTo(w, { opacity: 0, yPercent: 24, filter: `blur(${5 * s}px)` }, { opacity: 1, yPercent: 0, filter: "blur(0px)", duration: .34, ease: ease.soft, stagger: st }, at); return end(w.length, st, .34); }
+    if (how === "wipe") { const d = o.dur ?? .55; tl.fromTo(node, { clipPath: "inset(-20% 106% -25% -5%)" }, { clipPath: "inset(-20% -5% -25% -5%)", duration: d, ease: ease.swing }, at); return at + d; }
+    if (how === "track") { const d = o.dur ?? .8; tl.fromTo(node, { letterSpacing: ".32em", opacity: 0, filter: `blur(${7 * s}px)` }, { letterSpacing: o.tracking ?? getComputedStyle(node).letterSpacing, opacity: 1, filter: "blur(0px)", duration: d, ease: ease.arrive }, at); return at + d; }
+    if (how === "whip") { const d = o.dur ?? .42, from = o.from === "right" ? 1 : -1; return travel(node, { x: [from * W * .7, 0] }, at, d, "arrive", { fade: true }); }
+    if (how === "drop") { const w = split(node), st = each ?? .06; w.forEach((x, i) => { tl.fromTo(x, { scale: 1.7, opacity: 0, filter: `blur(${12 * s}px)` }, { scale: 1, opacity: 1, filter: "blur(0px)", duration: .28, ease: "power4.out" }, at + i * st); }); return end(w.length, st, .28); }
+    if (how === "tilt") { const w = split(node, "words", true), st = each ?? .07; tl.fromTo(w, { yPercent: 138, rotate: 7, transformOrigin: "0% 100%" }, { yPercent: 0, rotate: 0, duration: .62, ease: ease.arrive, stagger: st }, at); return end(w.length, st, .62); }
+    const w = split(node, "words", true), st = each ?? .075; tl.fromTo(w, { yPercent: 138 }, { yPercent: 0, duration: .62, ease: ease.arrive, stagger: st }, at); return end(w.length, st, .62);
+  }
+  // exits are about half as long as entrances
+  function leave(node, how = "blur", at = D - .26, o = {}) {
+    node = q(node); const d = o.dur ?? .22; at = Math.max(0, at);
+    if (how === "wipe") tl.fromTo(node, { clipPath: "inset(-20% -5% -25% -5%)" }, { clipPath: "inset(-20% -5% -25% 106%)", duration: d + .06, ease: ease.leave, immediateRender: false }, at);
+    else if (how === "whip") travelOut(node, (o.to === "left" ? -1 : 1) * W * .9, at, d);
+    else if (how === "cut") tl.set(node, { autoAlpha: 0 }, at);
+    else if (how === "shrink") tl.to(node, { scale: .86, opacity: 0, duration: d, ease: ease.leave }, at);
+    else if (how === "up") tl.to(node, { y: `-=${60 * s}`, opacity: 0, duration: d, ease: ease.leave }, at);
+    else tl.to(node, { opacity: 0, filter: `blur(${9 * s}px)`, duration: d, ease: "power1.in" }, at);
+    return at + d;
+  }
+  function travelOut(node, dist, at, d) { const set = smear(node, "x"), c = { p: 0 }; tl.to(c, { p: 1, duration: d, ease: "none", onUpdate: () => { const k = c.p ** 3; gsap.set(node, { x: dist * k }); set(c.p > 0 && c.p < 1 ? 3 * c.p * c.p * dist * .02 : 0); } }, at); }
+
+  // number that counts with digits that don't jump around
+  function count(node, from, to, at = 0, dur = 1.1, fmt) {
+    node = q(node); const dec = (String(to).split(".")[1] || "").length, f = fmt || ((v) => v.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec }));
+    node.style.fontVariantNumeric = "tabular-nums"; const c = { v: from }; node.textContent = f(from);
+    tl.fromTo(c, { v: from }, { v: to, duration: dur, ease: "power3.out", immediateRender: false, onUpdate: () => { node.textContent = f(+c.v.toFixed(dec)); } }, at); return at + dur;
+  }
+  // stroke that draws itself (any svg shape)
+  function draw(path, at = 0, dur = .8, e = "move") {
+    path = q(path); const L = path.getTotalLength(); path.style.strokeDasharray = `${L} ${L + 1}`;
+    tl.fromTo(path, { strokeDashoffset: L }, { strokeDashoffset: 0, duration: dur, ease: ease[e] || e }, at); return at + dur;
+  }
+
+  // ---------------------------------------------------------------- grounds (full-frame backgrounds)
+  const svgUrl = (x) => `url("data:image/svg+xml,${encodeURIComponent(x)}")`;
+  const grain = (o = .1) => `${svgUrl(`<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' seed='7' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 1.6 -.4'/></filter><rect width='320' height='320' filter='url(#n)' opacity='${o}'/></svg>`)}`;
+  // M.ground({tone:"dark"|"light", kind:"light"|"paper"|"blueprint"|"contour"|"plane"|"dots", color, enter:"cut"|"wipe"|"iris", at})
+  function ground(o = {}) {
+    const dark = (o.tone || "dark") === "dark", src = o.color || (dark ? (bright(C.surface) < .45 ? C.surface : C.accent) : C.ground);
+    const base = dark ? toBright(src, .13) : toLight(src, .9), ink = dark ? "#ffffff" : "#111114", acc = C.accent;
+    const g = document.createElement("div"); g.className = "abs ground"; g.style.cssText = `inset:0;background:${base};overflow:hidden`;
+    const layer = (css) => { const n = document.createElement("div"); n.style.cssText = "position:absolute;inset:-12%;" + css; g.appendChild(n); return n; };
+    const drift = (n, x, y) => tl.fromTo(n, { x: 0, y: 0 }, { x: x * s * D, y: y * s * D, duration: D, ease: "none" }, 0);
+    const k = o.kind || "light", lift = dark ? mix(base, acc, .3) : mix(base, acc, .13);
+    const lx = o.x ?? 72, ly = o.y ?? 18;
+    if (k === "light") { drift(layer(`background:radial-gradient(60% 46% at ${lx}% ${ly}%,${lift},transparent 72%)`), -14, 8); layer(`background:radial-gradient(70% 50% at ${100 - lx}% 104%,${alpha(dark ? "#000000" : mix(base, "#000000", .12), dark ? .5 : .55)},transparent 70%)`); }
+    else if (k === "plane") { const n = layer(`background:linear-gradient(${o.angle ?? 118}deg,transparent 49.9%,${dark ? mix(base, acc, .2) : mix(base, acc, .12)} 50%)`); drift(n, -10, 0); }
+    else if (k === "blueprint") { const c = alpha(ink, dark ? .13 : .11), z = 72 * s; drift(layer(`background-image:linear-gradient(${c} ${1.5 * s}px,transparent 0),linear-gradient(90deg,${c} ${1.5 * s}px,transparent 0);background-size:${z}px ${z}px;-webkit-mask:radial-gradient(75% 60% at ${lx}% ${ly + 20}%,#000,transparent)`), -8, -8); layer(`background:radial-gradient(55% 42% at ${lx}% ${ly}%,${alpha(lift, .8)},transparent 72%)`); }
+    else if (k === "dots") { const z = 40 * s; layer(`background-image:radial-gradient(${alpha(ink, .16)} ${2.2 * s}px,transparent ${2.8 * s}px);background-size:${z}px ${z}px;-webkit-mask:linear-gradient(${o.angle ?? 200}deg,#000 0%,transparent 62%)`); }
+    else if (k === "contour") { let p = ""; for (let i = 0; i < 16; i++) { let d = ""; for (let a = 0; a <= 72; a++) { const t = a / 72 * Math.PI * 2, R = 70 + i * 52, w = 1 + .13 * Math.sin(t * 3 + i * .22) + .08 * Math.sin(t * 5 - i * .35); d += (a ? "L" : "M") + (lx * 10 + R * w * Math.cos(t)).toFixed(1) + " " + (ly * 17 + R * w * Math.sin(t)).toFixed(1); } p += `<path d="${d}Z"/>`; }
+      const n = layer(""); n.innerHTML = `<svg viewBox="0 0 1000 ${1000 * H / W}" preserveAspectRatio="xMidYMid slice" style="width:100%;height:100%"><g fill="none" stroke="${mix(base, dark ? acc : ink, dark ? .34 : .2)}" stroke-width="1.6">${p}</g></svg>`; tl.fromTo(n, { rotate: 0 }, { rotate: 1.2 * D, duration: D, ease: "none" }, 0); }
+    else if (k === "paper") { layer(`background:radial-gradient(90% 70% at 50% 40%,transparent 40%,${alpha(dark ? "#000000" : "#6b5f4c", dark ? .4 : .16)})`); }
+    const gr = layer(`background-image:${grain(k === "paper" ? .2 : .09)};mix-blend-mode:${dark ? "soft-light" : "multiply"}`); gr.className = "grain";
+    stage.prepend(g);
+    const at = o.at ?? 0;
+    if (o.enter === "wipe") tl.fromTo(g, { clipPath: "inset(100% 0 0 0)" }, { clipPath: "inset(0% 0 0 0)", duration: .5, ease: ease.swing }, at);
+    else if (o.enter === "iris") tl.fromTo(g, { clipPath: `circle(0% at ${lx}% ${ly}%)` }, { clipPath: `circle(150% at ${lx}% ${ly}%)`, duration: .55, ease: ease.move }, at);
+    if (o.exit === "wipe") tl.fromTo(g, { clipPath: "inset(0 0 0% 0)" }, { clipPath: "inset(0 0 100% 0)", duration: .4, ease: ease.swing, immediateRender: false }, D - .4);
+    else if (o.exit === "iris") tl.fromTo(g, { clipPath: `circle(150% at ${lx}% ${ly}%)` }, { clipPath: `circle(0% at ${lx}% ${ly}%)`, duration: .4, ease: ease.move, immediateRender: false }, D - .4);
+    g.base = base; g.ink = dark ? "#ffffff" : "#141417"; g.accentText = C.accentOn(base);
+    stage.style.color = g.ink; return g;
+  }
+  // darken the footage a little where text sits (instead of a box)
+  function scrim(side = "bottom", o = .55) { const n = document.createElement("div"); n.className = "abs scrim"; const a = { bottom: 0, top: 180, left: 90, right: 270 }[side] ?? 0; n.style.cssText = `inset:0;background:linear-gradient(${a}deg,rgba(0,0,0,${o}),rgba(0,0,0,${o * .5}) 24%,transparent 52%)`; stage.prepend(n); tl.fromTo(n, { opacity: 0 }, { opacity: 1, duration: .3, ease: "none" }, 0); tl.to(n, { opacity: 0, duration: .22, ease: "none" }, D - .24); return n; }
+
+  // ---------------------------------------------------------------- 3D
+  // M.three((T) => { ...build with T.scene, T.camera; return (t) => {pose at second t} }, {fov, box:[x,y,w,h]})
+  function three(build, o = {}) {
+    if (!window.THREE) throw new Error("3D needs three:true on the scene");
+    const X = window.THREE, [bx, by, bw, bh] = o.box || [0, 0, W, H], cv = document.createElement("canvas");
+    cv.className = "abs"; cv.style.cssText = `left:${bx}px;top:${by}px;width:${bw}px;height:${bh}px`; (o.into ? q(o.into) : stage).appendChild(cv);
+    const R = new X.WebGLRenderer({ canvas: cv, alpha: true, antialias: true, preserveDrawingBuffer: true }); R.setPixelRatio(1); R.setSize(bw, bh, false);
+    R.toneMapping = X.ACESFilmicToneMapping; R.toneMappingExposure = o.exposure ?? 1.05; R.shadowMap.enabled = true; R.shadowMap.type = X.PCFSoftShadowMap;
+    const scene = new X.Scene(), camera = new X.PerspectiveCamera(o.fov ?? 28, bw / bh, .1, 100); camera.position.set(0, .6, 9); camera.lookAt(0, 0, 0);
+    const pm = new X.PMREMGenerator(R); scene.environment = pm.fromScene(new X.RoomEnvironment(), .04).texture; scene.environmentIntensity = o.env ?? .55;
+    const key = new X.DirectionalLight("#fff1de", 2.4); key.position.set(4, 7, 5); key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.radius = 7; Object.assign(key.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6 }); key.shadow.bias = -.0006;
+    const rim = new X.DirectionalLight(mix(C.accent, "#ffffff", .4), 1.8); rim.position.set(-5, 3, -5); scene.add(key, rim);
+    const api = { THREE: X, scene, camera, renderer: R, key, rim, color: (c) => new X.Color(c),
+      mat: (c, m = {}) => new X.MeshPhysicalMaterial({ color: c, roughness: .48, metalness: 0, clearcoat: .25, clearcoatRoughness: .5, ...m }),
+      box: (w, h, d, rad = .12, m) => { const n = new X.Mesh(new X.RoundedBoxGeometry(w, h, d, 6, rad), m || api.mat(C.accent)); n.castShadow = n.receiveShadow = true; return n; },
+      floor: (y = -1.5, a = .32) => { const n = new X.Mesh(new X.PlaneGeometry(40, 40), new X.ShadowMaterial({ opacity: a })); n.rotation.x = -Math.PI / 2; n.position.y = y; n.receiveShadow = true; scene.add(n); return n; },
+      picture: (src, w, h, rad = .1) => { const t = new X.TextureLoader().load(src, () => frame()); t.colorSpace = X.SRGBColorSpace; const g = new X.Group(), b = api.box(w, h, .08, Math.min(.04, rad), api.mat("#ffffff")); const p = new X.Mesh(new X.PlaneGeometry(w * .97, h * .97), new X.MeshBasicMaterial({ map: t, toneMapped: false })); p.position.z = .042; g.add(b, p); return g; },
+      ramp: (t, a, b, e = "move") => gsap.parseEase(ease[e] || e)(clamp((t - a) / (b - a))) };
+    const pose = build(api) || (() => {}), c = { t: 0 };
+    function frame() { pose(c.t); R.render(scene, camera); }
+    frame(); tl.fromTo(c, { t: 0 }, { t: D, duration: D, ease: "none", onUpdate: frame }, 0); api.canvas = cv; return api;
+  }
+
+  const fit = (node, maxW, max = 400, min = 24) => { node = q(node); let z = max * s; node.style.whiteSpace = "nowrap"; node.style.fontSize = z + "px"; const w = node.scrollWidth; if (w > maxW) node.style.fontSize = Math.max(min * s, z * maxW / w) + "px"; return parseFloat(node.style.fontSize); };
+  return { P, K, W, H, D, s, stage, tl, ease, C, F, rand, clamp, mix, alpha, bright, contrast, split, reveal, leave, travel, count, draw, ground, scrim, three, fit, grain, q };
+};

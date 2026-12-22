@@ -65,24 +65,36 @@ def ensure_google_font(family: str) -> list:
     """Download a Google font family (woff2) into public/fonts. Returns font-face dicts."""
     safe = re.sub(r"[^\w]+", "_", family)
     d = os.path.join(REMOTION_DIR, "public", "fonts", safe)
-    meta = os.path.join(d, "faces.json")
+    meta = os.path.join(d, "faces2.json")  # 2: with real weights
     if os.path.exists(meta):
         with open(meta, encoding="utf-8") as fh:
             return json.load(fh)
     q = urllib.parse.quote(family)
-    css = None
-    for v in (":ital,wght@0,100..900;1,100..900", ":ital@0;1", ":wght@100..900", ":wght@200..900", ":wght@300..900",
-              ":wght@400..900", ":wght@300..800", ":wght@400..800", ":wght@400;700;900", ":wght@400;700", ""):
+    css, best = None, 0
+    # Google answers a range the family doesn't have with an error, or with weight 400 alone. Keep looking for real
+    # weights: with only 400 every heading comes out thin.
+    for v in (":ital,wght@0,100..900;1,100..900", ":ital,wght@0,200..800;1,200..800", ":ital,wght@0,300..800;1,300..800",
+              ":ital,wght@0,400..700;1,400..700", ":ital,wght@0,400..900;1,400..900", ":wght@100..900", ":wght@200..900",
+              ":wght@200..800", ":wght@300..900", ":wght@400..900", ":wght@300..800", ":wght@400..800", ":wght@300..700",
+              ":wght@400..700", ":ital,wght@0,400;0,500;0,700;0,900;1,400;1,700", ":ital,wght@0,400;0,700;1,400;1,700",
+              ":wght@400;500;600;700;800", ":wght@400;700;900", ":wght@400;700", ":ital@0;1", ""):
         try:
             req = urllib.request.Request(f"https://fonts.googleapis.com/css2?family={q}{v}&display=block",
                                          headers={"User-Agent": UA_WOFF2})
             with urllib.request.urlopen(req, timeout=20) as r:
-                css = r.read().decode()
-            break
+                text = r.read().decode()
         except urllib.error.HTTPError:
             continue
         except Exception:
+            if css:
+                break
             return []
+        found = set(re.findall(r"font-weight:\s*([\d ]+);", text))
+        score = 100 if any(" " in w.strip() for w in found) else len(found)
+        if score > best:
+            css, best = text, score
+        if score >= 100 or score >= 3:
+            break
     if not css:
         return []
     os.makedirs(d, exist_ok=True)

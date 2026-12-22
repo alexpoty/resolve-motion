@@ -18,7 +18,17 @@ def _file(paths: dict) -> str:
     return os.path.join(paths["previews"], "layout.json")
 
 
-def face_zone(paths: dict) -> tuple[float, float]:
+def face_zone(paths: dict, t0: float | None = None, t1: float | None = None) -> tuple[float, float]:
+    """(bottom, top) of the head. With times: over the shots on screen then, from the notes about them."""
+    if t0 is not None:
+        try:
+            with open(os.path.join(paths["previews"], "footage.json"), encoding="utf-8") as fh:
+                seen = [s["seen"] for s in json.load(fh)["shots"] if s.get("seen") and s["start"] < t1 - 0.05 and s["end"] > t0 + 0.05]
+            faces = [(float(x["face_bottom"]), float(x["face_top"])) for x in seen if "face_bottom" in x and "face_top" in x]
+            if faces:
+                return min(min(f) for f in faces), max(max(f) for f in faces)
+        except (OSError, ValueError, KeyError):
+            pass
     try:
         with open(_file(paths), encoding="utf-8") as fh:
             d = json.load(fh)
@@ -62,11 +72,13 @@ def height(template: str, props: dict, aspect: float) -> float:
 
 def auto_y(template: str, props: dict, t0: float, t1: float, others: list, paths: dict, aspect: float) -> float:
     """Pick y for a new graphic. others: drafts [{template, props, t0, t1}] already planned."""
-    fb, ft = face_zone(paths)
+    fb, ft = face_zone(paths, t0, t1)
     h = height(template, props, aspect)
     busy = []
     for d in others:
-        if d.get("t0", 0) < t1 and d.get("t1", 0) > t0 and d["props"].get("y") is not None:
+        if d.get("t0", 0) < t1 and d.get("t1", 0) > t0 and d["props"].get("zone"):  # a custom scene says which band it uses
+            busy.append(tuple(d["props"]["zone"]))
+        elif d.get("t0", 0) < t1 and d.get("t1", 0) > t0 and d["props"].get("y") is not None:
             oh = height(d["template"], d["props"], aspect)
             busy.append((d["props"]["y"] - oh / 2, d["props"]["y"] + oh / 2))
 

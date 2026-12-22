@@ -836,3 +836,145 @@ def test_saved_transcript_is_reused():
     finally:
         transcribe.words, rb.render_timeline_audio = orig
         restore()
+
+
+# ------------------------------------------------------------------ footage, transitions, scenes, subtitles
+def _video(path, w=270, h=480, fps=25):
+    """Three flat shots of 2 s: dark, bright, dark; a small box moves right in the first one."""
+    import subprocess
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
+                          "-c:v", "libx264", "-pix_fmt", "yuv420p", path], stdin=subprocess.PIPE)
+    rng = np.random.default_rng(1)
+    tex = rng.integers(0, 60, (h, w * 2, 3), np.uint8)
+    for i in range(150):
+        shot = i // 50
+        f = np.full((h, w, 3), (20, 215, 40)[shot], np.uint8)
+        if shot == 0:
+            f = tex[:, w - i * 2:2 * w - i * 2] + 10
+        p.stdin.write(f.astype(np.uint8).tobytes())
+    p.stdin.close(); p.wait()
+    return path
+
+
+def _footage_project():
+    """Fake timeline with three shots and a preview copy that really shows them."""
+    from amg import projects, resolve_bridge as rb
+    rb._resolve = FakeResolve(); tl = rb._resolve.p.tl
+    tl.tracks["video"] = [[FakeItem("a", 86400, 86450), FakeItem("b", 86450, 86500), FakeItem("c", 86500, 86550)]]
+    made = []
+    def proxy(d, *a, **k):
+        os.makedirs(d, exist_ok=True); made.append(d); return _video(os.path.join(d, f"proxy_{len(made)}.mp4"))
+    projects.create(tempfile.mkdtemp())
+    return rb, tl, made, proxy
+
+
+def test_footage_analysis_is_saved_and_keeps_notes(monkeypatch=None):
+    from amg import footage, layout, resolve_bridge as rb0, server as srv
+    _, restore = _fakes(); old = rb0.render_timeline_proxy
+    rb, tl, made, rb0.render_timeline_proxy = _footage_project()
+    try:
+        r = srv.analyze_footage(); assert "error" not in r, r
+        assert [(s["start"], s["end"]) for s in r["shots"]] == [(0.0, 2.0), (2.0, 4.0), (4.0, 6.0)]
+        assert r["shots"][0]["light"]["center"] < 0.3 < 0.7 < r["shots"][1]["light"]["center"]
+        assert r["shots"][0]["moves_at_end"] == "right" and r["shots"][1]["moves_at_end"] == "still", r["shots"][0]
+        assert os.path.exists(r["sheets"][0])
+        assert srv.save_shot_notes([{"shot": 2, "face_bottom": .3, "face_top": .5, "subject_x": .4, "subject_y": .4, "junk": 1}])["without_notes"] == [1, 3]
+        assert srv.analyze_footage()["saved"] and len(made) == 1  # same edit: nothing is rendered again
+        paths = rb.project_paths()
+        assert layout.face_zone(paths, 2.5, 3) == (.3, .5) and layout.face_zone(paths, 0, 1) == layout.DEFAULT_FACE
+        tl.tracks["video"][0][2].e += 5  # the user re-edits the third shot
+        r = srv.analyze_footage(); assert not r["saved"] and len(made) == 2
+        assert r["shots"][1]["seen"]["subject_x"] == .4 and "junk" not in r["shots"][1]["seen"]
+        assert footage.merge_cuts([2.0], [2.05, 3.3]) == [2.0, 3.3]
+        assert [s["end"] for s in footage.shots_from([0.1, 2.0, 2.1, 5.95], 6.0)] == [2.0, 6.0]
+    finally:
+        rb0.render_timeline_proxy = old; restore()
+
+
+def test_cut_uses_real_frames_and_stays_under_text():
+    from amg import cuts, drafts, footage, hyperframes_render as hfr, resolve_bridge as rb0, server as srv
+    done, restore = _fakes(); old = rb0.render_timeline_proxy, rb0.render_range
+    rb, tl, made, rb0.render_timeline_proxy = _footage_project()
+    seen, muted = [], []
+    def clip(template, props, kit, w, h, fps, dur, out, timeout=900):
+        seen.append((template, props)); open(out, "wb").write(b"m"); return out
+    def rng(t0, t1, d, from_zero=False, **k):
+        if not from_zero:  # a Resolve that counts from zero: the first try shows another moment
+            t0, t1 = t0 + 1.5, t1 + 1.5
+        muted.append([it.on for t in tl.tracks["video"][1:] for it in t])
+        import subprocess; os.makedirs(d, exist_ok=True); f = os.path.join(d, "r.mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(t0), "-i", footage.current_proxy()["path"], "-t", str(t1 - t0), f], check=True); return f
+    hfr.render_clip, rb0.render_range = clip, rng
+    try:
+        srv.analyze_footage()
+        srv.save_shot_notes([{"shot": 1, "subject_x": .3, "subject_y": .7}])
+        cap = srv.eg_caption("words over the cut", 1, 5)["draft"]; srv.render_drafts()
+        assert drafts.get(cap)["placed"]["track"] == 2
+        r = srv.eg_cut(2.4, "whip"); assert r.get("cut_sec") == 2.0 and not r.get("preview_error"), r
+        d = drafts.get(r["draft"]); assert d["props"]["focusA"] == [.3, .3] and d["props"]["direction"] == "right"
+        assert abs((d["t0"] + d["t1"]) / 2 - 2) < 0.03
+        p = cuts.prepare(d["props"], d["t0"], d["t1"])
+        from PIL import Image
+        assert max(Image.open(p["a"][-1]).convert("L").getextrema()) < 120 < min(Image.open(p["b"][0]).convert("L").getextrema())  # split exactly at the cut
+        page = drafts.live_dir(d, srv._kit(None)); assert os.path.exists(os.path.join(page, "a", "000.png"))
+        res = srv.render_drafts()["results"][0]; assert "error" not in res, res
+        assert seen[-1][0] == "Cut" and len(seen[-1][1]["a"]) == len(p["a"]) and muted == [[False], [False]]  # own graphics were off meanwhile
+        assert all(it.on for t in tl.tracks["video"] for it in t)
+        c, t = drafts.get(r["draft"])["placed"], drafts.get(cap)["placed"]
+        assert res["lifted"] == 1 and t["track"] > c["track"], (c, t)  # the text is still on top
+        assert all(d["state"] == "rendered" for d in srv.list_drafts()["drafts"])
+        assert "style" in srv.eg_cut(2, "nope")["error"]
+        far = cuts.cut_at({"cut": 2.0}, 4.0, 4.5); assert far == 0.5
+    finally:
+        rb0.render_timeline_proxy, rb0.render_range = old; restore()
+
+
+def test_scene_page_is_closed_and_complete():
+    from amg import brand, drafts, hyperframes_render as hfr, projects, resolve_bridge as rb, server as srv
+    rb._resolve = FakeResolve(); _, restore = _fakes(); projects.create(tempfile.mkdtemp())
+    try:
+        assert "zone" in srv.eg_scene(1, 2, "<b>x</b>", "")["error"]
+        img = os.path.join(tempfile.mkdtemp(), "cup.png"); open(img, "wb").write(rb._transparent_png(4, 4))
+        srv.plan_graphics([{"start": 1, "end": 4, "show": "x", "why": "from the plan"}])
+        r = srv.eg_scene(1, 4, '<img src="{{cup}}"></script>', "M.reveal('b')", covers="full", images={"cup": img}, three=True)
+        assert "error" not in r and not r.get("preview_error"), r
+        d = drafts.get(r["draft"]); assert srv.covers_frame(d) and drafts.why([d])[d["id"]] == "from the plan"
+        page = drafts.live_dir(d, brand.load(rb.WORK_DIR)); html = open(os.path.join(page, "index.html")).read()
+        assert "img/cup.png" in html and "{{cup}}" not in html and html.count("</script>") == html.count("<script")
+        assert "connect-src 'none'" in html and os.path.exists(os.path.join(page, "three.bundle.js")) and os.path.exists(os.path.join(page, "img", "cup.png"))
+        words = [{"word": w, "start": i * .5, "end": i * .5 + .4} for i, w in enumerate("one two three four five six seven eight nine ten".split())]
+        s = srv.eg_subtitles(words=words, style="Ink", highlight=["two"]); d = drafts.get(s["draft"])
+        assert d["template"] == "Styled" and d["props"]["hide"] == [[1.0, 4.0]], d["props"]["hide"]
+        assert srv.craft_guide("scenes")["text"] and set(srv.craft_guide()["topics"]) >= {"motion", "3d", "transitions"}
+    finally:
+        restore()
+
+
+def test_subtitle_styles_per_client():
+    from amg import brand as bk, subtitle_styles as S
+    wd = tempfile.mkdtemp(); sets = []
+    for i in range(6):
+        bk.save(wd, f"Client {i}", {"colors": {"accent": f"#{i}{i}88ff"}})
+        subs = S.for_client(wd, f"Client {i}"); sets.append(S.signature(subs["styles"]))
+        assert len({s["name"] for s in subs["styles"]}) == 3 and S.for_client(wd, f"Client {i}") == bk.load(wd, f"Client {i}")["subtitles"]
+    assert len(set(sets)) == 6  # no two clients look the same
+    assert S.for_client(wd, "Client 0", again=True)["take"] == 1
+    bk.save(wd, "New", {}, base="Client 0"); assert "subtitles" not in bk.load(wd, "New")
+    s = S.clean({"name": "X", "main": {"size": 99, "enter": "explode", "key": "block", "weight": 700, "evil": "<script>"}})
+    assert s["main"] == {"size": 2.6, "key": "block", "weight": 700}
+    words = [{"word": w, "start": i * .4, "end": i * .4 + .35} for i, w in enumerate("Why is it so? Most people blame the beans but it is the grind today".split())]
+    ch = S.phrases(words, S.clean({"name": "I", **S.FAMILIES["Editorial"]}), 0, 1.5, [], {"grind"})
+    assert ch[0]["role"] == "hook" and len(ch[0]["words"]) == 4 and all(len(c["words"]) >= 2 for c in ch)
+    assert sum(len(c["words"]) for c in ch) == len(words) and all(a["end"] <= b["start"] + .001 for a, b in zip(ch, ch[1:]))
+
+
+def test_pro_mode_opens_the_web_and_fast_does_not():
+    from amg import engines
+    old = engines.find_claude; engines.find_claude = lambda: "/bin/claude"
+    try:
+        pro = engines.SubscriptionEngine(tempfile.mkdtemp(), quality="pro").command("hi", [])
+        fast = engines.SubscriptionEngine(tempfile.mkdtemp(), quality="fast").command("hi", [])
+        assert "WebSearch" in pro and "WebSearch" not in fast
+        assert "MODE: PRO" in pro[-1] and "Never put the client's name" in pro[-1] and "MODE: FAST" in fast[-1]
+    finally:
+        engines.find_claude = old
