@@ -3,11 +3,13 @@
 Movement has a job: bring something in, show how it works, move attention, take it away. If you can't name the job, don't move it.
 
 Timing
-- Fast entrance 0.3-0.6 s with blur that follows the speed. Exit about half as long (0.15-0.25 s).
+- Entrance 0.6-0.9 s for objects and headlines, 0.4-0.55 s per word, blur that follows the speed. Exit 0.4-0.75 s: people see how things leave.
+- Every movement starts from rest and lands slowly. No power.out or expo.out on something that moves: they start at full speed and read as a jerk. Use M.ease.
+- Nothing pops in or blinks out. The first and the last frame of a graphic are nearly empty, unless it is a hard cut on purpose.
 - Words one after another every 0.06-0.12 s. Two objects overlap by 30-50 %: the second starts before the first has landed.
-- After landing: dead still. Hold a text at least 0.5 s + 0.3 s per word, and until the sentence about it ends.
+- After landing the text holds its place, but the frame keeps living: the toolkit moves the camera a little in every full scene. No movement stops and starts again: the next action begins while the last one is still landing. Hold a text at least 0.5 s + 0.3 s per word, and until the sentence about it ends.
 - Start 2-4 frames before the word is spoken, never after it.
-- One hero movement per scene; everything else is quieter and shorter.
+- One hero movement per scene; everything else is quieter.
 
 Easing by role (M.ease)
 - arrive: objects coming to rest. settle: heavy things, one breath of weight. soft: small text.
@@ -15,7 +17,7 @@ Easing by role (M.ease)
 
 What gives away a machine
 - Everything enters the same way. Everything fades up. Everything sits centered in a rounded card.
-- Endless floating, pulsing, slow zoom of a finished layout. Bounce on serious topics.
+- Endless floating and pulsing. A picture that freezes for a second and then wakes up. Bounce on serious topics.
 - Glow, gradient text, particles without meaning, emoji instead of drawings, a fake interface nobody asked for.
 - Three things explaining the same word at once. A graphic for every sentence.
 

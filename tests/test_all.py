@@ -929,6 +929,26 @@ def test_cut_uses_real_frames_and_stays_under_text():
         rb0.render_timeline_proxy, rb0.render_range = old; restore()
 
 
+def test_transition_finds_the_real_cut_frame():
+    from amg import cuts
+    from PIL import Image
+    d = tempfile.mkdtemp(); fs = []
+    for i in range(20):  # the shot changes after 9 frames, one earlier than expected
+        a = np.full((60, 40, 3), 60 if i < 9 else 190, np.uint8); a[i:i + 5] = 120
+        fs.append(os.path.join(d, f"{i:03d}.png")); Image.fromarray(a).save(fs[-1])
+    assert cuts.split_at(fs, 10) == 9 and cuts.split_at(fs[:8], 4) == 4  # no cut inside: stays where asked
+
+
+def test_review_reports_jerks_and_freezes():
+    from amg import drafts
+    from PIL import Image
+    def fr(a, v): return Image.new("RGBA", (54, 96), (v, v, v, a))
+    t = [0, .3, .6, .9, 1.2, 1.5]
+    good = drafts._flow([fr(0, 0)] + [fr(255, 40 + 9 * i) for i in range(4)] + [fr(0, 0)], t, True)
+    bad = drafts._flow([fr(255, 90)] * 6, t, True)
+    assert good == [] and len(bad) == 3 and "pops in" in bad[0] and "blinks out" in bad[1] and "stands still" in bad[2]
+
+
 def test_scene_page_is_closed_and_complete():
     from amg import brand, drafts, hyperframes_render as hfr, projects, resolve_bridge as rb, server as srv
     rb._resolve = FakeResolve(); _, restore = _fakes(); projects.create(tempfile.mkdtemp())

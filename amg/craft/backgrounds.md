@@ -14,7 +14,7 @@ M.ground({kind, tone, x, y, enter, exit})
 - contour: height lines around a point. Body, land, depth, pressure.
 - paper: texture only. Stories, history, craft, food.
 tone: "dark" or "light" from the client's colors; x, y (0-100) is where the light or the center sits. Put it behind the hero, not in the middle by habit.
-enter / exit: "wipe", "iris" or none (hard cut). Cut on the beat of the sentence. An iris should start at the object it comes from.
+enter / exit: left out, the whole scene comes and goes behind one soft edge (0.8 s); "iris" opens from the point x, y; "cut" is a hard cut, only on a strong beat. The next graphic starts after the exit has begun. An iris should start at the object it comes from.
 
 Choose the tone against the footage: dark footage, light ground (and the other way round) gives a clear change; the same tone feels like one space. Keep one family of grounds for a video.
 A background always has at least two layers (light plus texture), text contrast 4.5:1 or more: M.ground returns {base, ink, accentText}; use ink for text and accentText for the accent.

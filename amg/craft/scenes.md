@@ -5,7 +5,7 @@ eg_scene(start_sec, end_sec, html, css, js, covers, zone, three, images, title, 
 Toolkit M
 - M.W M.H M.D, M.s (1 at 1080 wide: multiply your pixel offsets), M.stage, M.C {accent, onAccent, surface, light, dark, ground, palette}, CSS variables --accent --on-accent --surface --light --dark --ground --font --display, and --u (1 px at 1080 wide).
 - M.ground({...}) returns {base, ink, accentText}; M.scrim("bottom"|"top"|"left"|"right", 0.6). See craft_guide("backgrounds").
-- M.reveal(el, how, at, {each, dur, from}): mask, tilt, blur, ink, chars, wipe, track, whip, drop. Returns when it has landed. M.leave(el, how, at): blur, wipe, whip, up, shrink, cut; default at = just before the end.
+- M.reveal(el, how, at, {each, dur, from}): mask, tilt, blur, ink, chars, wipe, track, whip, drop. Returns when it has landed. M.leave(el, how): blur, wipe, whip, up, shrink, cut; it ends with the last frame by itself. A full scene leaves as a whole without it; M.exit("cut") for a hard end.
 - M.travel(el, {x:[from,to], y, scale, rotate}, at, dur, ease, {fade}): movement with real motion blur. M.count(el, from, to, at, dur, format). M.draw(path, at, dur, ease): a stroke draws itself. M.fit(el, maxWidth, maxPx): largest size that fits.
 - M.ease.arrive settle soft move swing leave. M.rand(a, b): repeatable random. M.mix(a, b, t), M.alpha(c, a), M.contrast(a, b). M.three(...): craft_guide("3d").
 - gsap and tl are there for everything else (tl.fromTo is safest). DrawSVGPlugin and MorphSVGPlugin load when your js names them (morph one icon into another).
@@ -14,7 +14,7 @@ Method
 1. Write the sentence. What is the mechanism behind it? Draw that: a curve, a cut-through, a scale, a path, a pile that grows.
 2. One hero, one movement that carries the meaning, text that names it. Sizes from the frame, not from habit.
 3. Order: ground, hero arrives, text lands, the meaningful action on the spoken word, hold, exit.
-4. Overlay: use zone honestly; scrim instead of a box; leave() everything. Full: the ground itself can enter with wipe or iris, or simply cut.
+4. Overlay: use zone honestly; scrim instead of a box; leave() everything. Full: entrance, exit and a slow camera are added for you, so leave 0.8 s at the end where nothing new happens.
 SVG: give paths fill="none" yourself, currentColor for ink. Text inside svg works with reveal "blur".
 
 The examples show how things are built. Don't reuse their pictures; the next video has another mechanism.
@@ -39,7 +39,7 @@ svg{left:90px;top:640px;width:900px;height:760px;overflow:visible}
 ```
 js:
 ```js
-const g=M.ground({tone:'dark',kind:'blueprint',enter:'wipe'});
+const g=M.ground({tone:'dark',kind:'blueprint'});
 M.reveal('.t','mask',.25);
 const cv=M.stage.querySelector('#cv'),dot=M.stage.querySelector('#dot'); cv.setAttribute('stroke',g.accentText); dot.setAttribute('fill','#fff'); M.stage.querySelector('#band').setAttribute('fill',M.alpha(g.accentText,.24));
 M.draw('#ax',.55,.6); M.draw(cv,1.0,1.7,'none');
@@ -68,10 +68,10 @@ js:
 const bot=M.stage.querySelector('#bot'); bot.style.background=M.C.accent;
 const fill=(id,r,gap,c)=>{const s=M.stage.querySelector(id);let h='';const v=gap*.866;for(let y=760-r,j=0;y>220;y-=v,j++)for(let x=60+(j%2)*gap/2;x<620;x+=gap){h+=`<circle cx="${x}" cy="${y}" r="${r}" data-k="${j}"/>`}s.innerHTML='<g fill="'+c+'">'+h+'</g>';return [...s.querySelectorAll('circle')]};
 const A=fill('#s1',52,112,'#4a2c1c'),B=fill('#s2',15,32,'#2a0f08');
-M.travel('#top',{y:[-960,0]},0,.55); M.travel('#bot',{y:[960,0]},.12,.55);
-M.reveal('#top .w','mask',.4); M.reveal('#top .d','blur',.7); M.reveal('#bot .w','mask',1.7); M.reveal('#bot .d','blur',2.0);
+M.travel('#top',{y:[-960,0]},0,.95); M.travel('#bot',{y:[960,0]},.12,.95);
+M.reveal('#top .w','mask',.5); M.reveal('#top .d','blur',.85); M.reveal('#bot .w','mask',1.3); M.reveal('#bot .d','blur',1.65);
 const fall=(L,at,sp)=>L.forEach(c=>{const j=+c.dataset.k;tl.fromTo(c,{attr:{cy:+c.getAttribute('cy')-900}},{attr:{cy:+c.getAttribute('cy')},duration:.5,ease:'power2.in'},at+j*sp+M.rand(0,.12))});
-fall(A,.35,.1); fall(B,1.6,.035);
+fall(A,.45,.1); fall(B,1.15,.045);
 ```
 
 ## Number on footage (overlay, zone [0.18, 0.5]). No box: a scrim, one huge figure, a scale that says where on the way it is.
@@ -89,7 +89,7 @@ svg{left:92px;bottom:390px;width:890px;height:30px}
 js:
 ```js
 M.scrim('bottom',.7); M.stage.querySelector('#p2').setAttribute('stroke',M.C.accent);
-M.travel('.n',{y:[220*M.s,0]},.05,.55,'arrive',{fade:true}); M.count('#v',20,93,.05,1.0); M.draw('#p',.2,.5); M.draw('#p2',.35,.85,'power3.out'); M.reveal('.s','blur',.75);
+M.travel('.n',{y:[160*M.s,0]},0,.9,'arrive',{fade:true}); M.count('#v',20,93,.05,1.4); M.draw('#p',.15,.9,'swing'); M.draw('#p2',.35,1.2,'swing'); M.reveal('.s','blur',.6);
 M.leave('.n','blur'); M.leave('.s','blur'); M.leave('svg','blur');
 ```
 
@@ -105,7 +105,7 @@ css:
 js:
 ```js
 const g=M.ground({tone:'light',kind:'light',x:30,y:30});
-M.reveal('.t','mask',.2);
+M.reveal('.t','mask',.35);
 M.three((T)=>{const X=T.THREE,grp=new X.Group();T.scene.add(grp);T.floor(-1.75,.22);T.camera.position.set(0,3.6,12);T.camera.lookAt(0,.55,0);
  const steel=T.mat('#c9c6c2',{metalness:1,roughness:.28}),cof=T.mat('#3a2014',{roughness:.95,clearcoat:0});
  const ring=new X.Mesh(new X.LatheGeometry([[1.62,-.55],[1.78,-.55],[1.82,.5],[1.7,.55],[1.62,.5],[1.62,-.55]].map(p=>new X.Vector2(...p)),96),steel);ring.castShadow=ring.receiveShadow=true;
@@ -113,7 +113,7 @@ M.three((T)=>{const X=T.THREE,grp=new X.Group();T.scene.add(grp);T.floor(-1.75,.
  const grains=new X.InstancedMesh(new X.IcosahedronGeometry(.055,0),T.mat('#5a3420',{roughness:.9,clearcoat:0}),900),m4=new X.Matrix4();for(let i=0;i<900;i++){const r=1.54*Math.sqrt(M.rand()),a=M.rand(0,6.28);m4.makeRotationY(a*3).setPosition(r*Math.cos(a),.4,r*Math.sin(a));grains.setMatrixAt(i,m4)}puck.add(grains);
  const water=T.mat('#7fc4e8',{transmission:0,roughness:.12,clearcoat:1}),drops=[];for(let i=0;i<9;i++){const d=new X.Mesh(new X.SphereGeometry(.13,24,16),water);d.castShadow=true;drops.push(d);grp.add(d)}
  grp.add(ring,puck);
- return (t)=>{const k=T.ramp(t,.3,1.3,'arrive'),l=T.ramp(t,1.5,2.4);grp.rotation.set(.12,-.7+1.0*k+.05*t,0);grp.position.y=-3.2*(1-k)-.1;puck.position.y=l*1.35;
-  drops.forEach((d,i)=>{const u=((t-2.3)*.9-i*.11);d.visible=u>0&&u<1.3;const x=-.55+(i%3)*.14;d.position.set(x,2.9-u*2.7,1.1+(i%2)*.12)})}
+ return (t)=>{const k=T.ramp(t,0,1.5,'arrive'),l=T.ramp(t,.9,2.7);grp.rotation.set(.12,-.75+.95*k,0);grp.position.y=-2.4*(1-k)-.1;puck.position.y=l*1.35;
+  drops.forEach((d,i)=>{const u=((t-2.1)*.75-i*.12);d.visible=u>0&&u<1.3;const x=-.55+(i%3)*.14;d.position.set(x,2.9-u*2.7,1.1+(i%2)*.12)})}
 },{fov:36});
 ```

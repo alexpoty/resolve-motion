@@ -14,7 +14,7 @@ from . import footage
 from . import resolve_bridge as rb
 
 STYLES = ("whip", "zoom", "push", "shape", "slats", "match", "roll", "light", "focus")
-LENGTH = {"whip": 0.5, "zoom": 0.6, "push": 0.6, "shape": 0.7, "slats": 0.75, "match": 0.6, "roll": 0.55, "light": 0.8, "focus": 0.7}
+LENGTH = {"whip": 0.7, "zoom": 0.85, "push": 0.8, "shape": 0.9, "slats": 0.95, "match": 0.8, "roll": 0.75, "light": 1.1, "focus": 0.95}
 
 
 def cut_at(props: dict, t0: float, t1: float) -> float:
@@ -51,6 +51,25 @@ def _same_moment(frames: list, t0: float, fps: float) -> bool:
     return float(np.corrcoef(a.ravel(), b.ravel())[0, 1]) > 0.6
 
 
+def split_at(frames: list, m: int) -> int:
+    """The frame where the picture really changes, looked for next to the expected one: a render may start a
+    frame early or late, and one wrong frame shows as a flash in the middle of the transition."""
+    import numpy as np
+    from PIL import Image
+    lo, hi = max(0, m - 5), min(len(frames), m + 5)
+    small = []
+    for f in frames[lo:hi]:
+        with Image.open(f) as im:
+            small.append(np.asarray(im.convert("L").resize((48, 48)), float))
+    jump = {lo + i + 1: float(np.abs(b - a).mean()) for i, (a, b) in enumerate(zip(small, small[1:]))}
+    near = {i: v for i, v in jump.items() if abs(i - m) <= 2 and 0 < i < len(frames)}
+    if not near:
+        return m
+    best = max(near, key=near.get)
+    calm = sorted(v for i, v in jump.items() if i != best)
+    return best if near[best] > 4 and near[best] > 3 * calm[len(calm) // 2] else m
+
+
 def prepare(props: dict, t0: float, t1: float, final: bool = False) -> dict:
     """Props with the frame lists a (before the cut) and b (after it)."""
     fps = rb.fps() or 30.0
@@ -85,6 +104,7 @@ def prepare(props: dict, t0: float, t1: float, final: bool = False) -> dict:
     if len(frames) < 4:
         raise rb.ResolveError("Could not read the frames around this cut")
     m = max(1, min(len(frames) - 1, int(round(len(frames) * k))))
+    m = split_at(frames, m)
     return {**props, "a": frames[:m], "b": frames[m:], "cutAt": round(m / len(frames), 4)}
 
 

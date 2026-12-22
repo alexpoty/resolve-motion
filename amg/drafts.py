@@ -124,6 +124,29 @@ def why(items: list) -> dict:
     return out
 
 
+def _flow(frames: list, times: list, full: bool) -> list:
+    """Does it arrive and leave smoothly, and does the picture ever freeze? frames: first, every 0.3 s, last."""
+    import numpy as np
+    small = [np.asarray(f.convert("RGBA").resize((108, 192)), float) for f in frames]
+    solid = [s[..., 3].mean() / 255 for s in small]
+    peak, out = max(solid), []
+    if peak < 0.01:
+        return out
+    if solid[0] > 0.35 * peak:
+        out.append("It pops in: the first frame is already there. Let it arrive (unless a hard cut is intended)")
+    if solid[-1] > 0.35 * peak:
+        out.append("It blinks out: the last frame is still there. Let it leave (unless a hard cut is intended)")
+    if full:
+        run = 0.0
+        for i in range(2, len(small) - 1):  # between the first and the last still
+            move = np.abs(small[i][..., :3] - small[i - 1][..., :3]).mean()
+            run = run + times[i] - times[i - 1] if move < 0.35 else 0.0
+            if run >= 0.55:
+                out.append(f"The picture stands still around {times[i]:.1f} s of the scene: overlap the movements")
+                break
+    return out
+
+
 def review(d: dict, kit: dict) -> dict:
     """Six moments of a graphic over the real footage in one image, with automatic findings."""
     from PIL import Image
@@ -133,7 +156,11 @@ def review(d: dict, kit: dict) -> dict:
         raise rb.ResolveError("The review works for HyperFrames graphics")
     dur = d["t1"] - d["t0"]
     times = [min(0.12, dur * .1), min(0.35, dur * .25), min(0.9, dur * .45), dur * .6, dur * .85, dur - 0.08]
-    frames = hfr.render_stills(d["template"], _drawn(d), kit, d["size"][0], d["size"][1], dur, times)
+    last = dur - 1 / (d.get("fps") or 30)
+    flow = [0.0, *[round(0.3 * k, 2) for k in range(1, 40) if 0.3 * k < last - 0.1], last] if d["template"] == "Scene" else []
+    every = sorted(set(times + flow))
+    shots = dict(zip(every, hfr.render_stills(d["template"], _drawn(d), kit, d["size"][0], d["size"][1], dur, every)))
+    frames = [shots[t] for t in times]
     video = footage.current_proxy()
     back = footage.grab(video["path"], [d["t0"] + t for t in times], 270) if video else []
     paths, found = rb.project_paths(), []
@@ -159,6 +186,8 @@ def review(d: dict, kit: dict) -> dict:
         if part((0, int(h * .9), w, h)) > 0.02 and h > w:
             found.append("Something sits in the bottom 10%, where the platform's buttons are")
     out = os.path.join(paths["previews"], f"review_{d['id']}.jpg")
+    if flow:
+        found += _flow([shots[t] for t in flow], flow, d["props"].get("covers") == "full")
     sheet.save(out, quality=88)
     return {"image": out, "findings": found, "seconds": [round(d["t0"] + t, 2) for t in times]}
 

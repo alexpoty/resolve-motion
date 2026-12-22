@@ -5,7 +5,7 @@
   const holder = document.createElement("div"); holder.innerHTML = P.html || ""; while (holder.firstChild) stage.appendChild(holder.firstChild);
   window.__timelines = window.__timelines || {};
   const go = () => {
-    try { new Function("M", "gsap", "tl", "THREE", P.js || "")(M, window.gsap, tl, window.THREE); }
+    try { new Function("M", "gsap", "tl", "THREE", P.js || "")(M, window.gsap, tl, window.THREE); M.finish(); }
     catch (e) { window.__sceneError = String(e && e.message || e); console.error("SCENE ERROR: " + window.__sceneError); }
     if (tl.duration() < M.D) tl.set({}, {}, M.D);
     window.__timelines.main = tl; tl.seek(0, false);

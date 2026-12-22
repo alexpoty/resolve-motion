@@ -13,5 +13,5 @@ Look at both shots (sheets, notes) and at what is said, then choose with eg_cut:
 - light: memory, warmth, the result, a good ending. Not on cold or medical shots.
 - focus: time passes, change of place, thinking. The quiet one.
 Bright next to dark: prefer focus, light or shape; a whip between them flashes.
-Length 0.45-0.8 s. Shots under 1 s: no transition.
+Length 0.7-1.1 s (the default of each style). Shots under 1 s: no transition.
 Say in one line per transition why this one. Then review_graphic: subjects must not be cut in half at the middle frame.

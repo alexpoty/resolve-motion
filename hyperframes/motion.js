@@ -8,6 +8,8 @@ window.Motion = function (P, K) {
   const tl = gsap.timeline({ paused: true });
   const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 
+  const flags = {};
+
   // seeded: the same frame always looks the same
   let seed = 0x9e3779b9;
   const rand = (a = 0, b = 1) => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return a + ((t ^ t >>> 14) >>> 0) / 4294967296 * (b - a); };
@@ -38,9 +40,11 @@ window.Motion = function (P, K) {
   // ---------------------------------------------------------------- easing by role
   const CE = window.CustomEase;
   const ease = {
-    arrive: CE ? CE.create("rmArrive", "M0,0 C0.12,0.72 0.18,1 1,1") : "expo.out",     // fast in, long landing
-    settle: CE ? CE.create("rmSettle", "M0,0 C0.2,0.9 0.28,1.035 0.52,1.012 0.7,1 0.8,1 1,1") : "power3.out", // a breath of weight, no bounce
-    soft: "power3.out", move: "power2.inOut", swing: "power3.inOut", leave: "power3.in", linear: "none",
+    // nothing starts at full speed: every curve leaves from rest, then lands slowly
+    arrive: CE ? CE.create("rmArrive", "M0,0 C0.2,0 0.08,1 1,1") : "power3.inOut",
+    settle: CE ? CE.create("rmSettle", "M0,0 C0.16,0 0.22,1.02 0.55,1.012 0.72,1.006 0.84,1 1,1") : "power3.inOut", // a breath of weight, no bounce
+    soft: CE ? CE.create("rmSoft", "M0,0 C0.25,0.1 0.2,1 1,1") : "power2.out", move: "sine.inOut", swing: CE ? CE.create("rmSwing", "M0,0 C0.45,0 0.15,1 1,1") : "power3.inOut",
+    leave: CE ? CE.create("rmLeave", "M0,0 C0.45,0 0.65,0.85 1,1") : "power2.inOut", linear: "none",
   };
 
   // ---------------------------------------------------------------- blur that follows speed
@@ -55,7 +59,7 @@ window.Motion = function (P, K) {
     return (v) => { const b = Math.min(v, 40 * s); if (b < .6) { node.style.filter = ""; return; } g.setAttribute("stdDeviation", axis === "x" ? `${b} 0` : axis === "y" ? `0 ${b}` : `${b * .6} ${b * .6}`); node.style.filter = `url(#${id})`; };
   }
   // travel with motion blur: M.travel(el, {x:[-400,0], y, scale, rotate}, at, dur, ease)
-  function travel(node, v, at = 0, dur = .5, e = "arrive", o = {}) {
+  function travel(node, v, at = 0, dur = .8, e = "arrive", o = {}) {
     node = q(node); const fn = gsap.parseEase(ease[e] || e), keys = Object.keys(v);
     const dx = v.x ? Math.abs(v.x[1] - v.x[0]) : 0, dy = v.y ? Math.abs(v.y[1] - v.y[0]) : 0, ds = v.scale ? Math.abs(v.scale[1] - v.scale[0]) * 300 * s : 0;
     const set = smear(node, ds > Math.max(dx, dy) ? "both" : dx >= dy ? "x" : "y"), reach = Math.max(dx, dy, ds), c = { p: 0 };
@@ -63,7 +67,7 @@ window.Motion = function (P, K) {
     const draw = () => { const p = c.p, h = .5 / (60 * dur); gsap.set(node, val(p)); set(o.blur === 0 ? 0 : Math.abs(fn(clamp(p + h)) - fn(clamp(p - h))) * reach * .32 * (o.blur || 1)); };
     gsap.set(node, val(0));
     tl.fromTo(c, { p: 0 }, { p: 1, duration: dur, ease: "none", onUpdate: draw, immediateRender: false }, at);
-    if (o.fade) tl.fromTo(node, { opacity: 0 }, { opacity: 1, duration: Math.min(.12, dur * .3), ease: "none" }, at);
+    if (o.fade) tl.fromTo(node, { opacity: 0 }, { opacity: 1, duration: Math.min(.3, dur * .5), ease: "sine.out" }, at);
     return at + dur;
   }
 
@@ -89,27 +93,27 @@ window.Motion = function (P, K) {
   // text entrances. Returns the moment the text has landed; after that it stays still.
   function reveal(node, how = "mask", at = 0, o = {}) {
     node = q(node);
-    if (node.ownerSVGElement) { tl.fromTo(node, { opacity: 0, filter: `blur(${9 * s}px)` }, { opacity: 1, filter: "blur(0px)", duration: .28, ease: "power1.out" }, at); return at + .28; } // svg text can't hold spans
+    if (node.ownerSVGElement) { tl.fromTo(node, { opacity: 0, filter: `blur(${9 * s}px)` }, { opacity: 1, filter: "blur(0px)", duration: .55, ease: "sine.out" }, at); return at + .55; } // svg text can't hold spans
     const each = o.each, end = (n, st, d) => at + st * Math.max(0, n - 1) + d;
-    if (how === "blur") { const w = split(node), st = each ?? .07; tl.fromTo(w, { opacity: 0, filter: `blur(${9 * s}px)` }, { opacity: 1, filter: "blur(0px)", duration: .22, ease: "power1.out", stagger: st }, at); return end(w.length, st, .22); }
-    if (how === "ink") { const w = split(node), st = each ?? .085; tl.fromTo(w, { opacity: .16 }, { opacity: 1, duration: .16, ease: "none", stagger: st }, at); return end(w.length, st, .16); }
-    if (how === "chars") { const w = split(node, "chars"), st = each ?? Math.min(.045, .6 / w.length); tl.fromTo(w, { opacity: 0, yPercent: 24, filter: `blur(${5 * s}px)` }, { opacity: 1, yPercent: 0, filter: "blur(0px)", duration: .34, ease: ease.soft, stagger: st }, at); return end(w.length, st, .34); }
-    if (how === "wipe") { const d = o.dur ?? .55; tl.fromTo(node, { clipPath: "inset(-20% 106% -25% -5%)" }, { clipPath: "inset(-20% -5% -25% -5%)", duration: d, ease: ease.swing }, at); return at + d; }
-    if (how === "track") { const d = o.dur ?? .8; tl.fromTo(node, { letterSpacing: ".32em", opacity: 0, filter: `blur(${7 * s}px)` }, { letterSpacing: o.tracking ?? getComputedStyle(node).letterSpacing, opacity: 1, filter: "blur(0px)", duration: d, ease: ease.arrive }, at); return at + d; }
-    if (how === "whip") { const d = o.dur ?? .42, from = o.from === "right" ? 1 : -1; return travel(node, { x: [from * W * .7, 0] }, at, d, "arrive", { fade: true }); }
-    if (how === "drop") { const w = split(node), st = each ?? .06; w.forEach((x, i) => { tl.fromTo(x, { scale: 1.7, opacity: 0, filter: `blur(${12 * s}px)` }, { scale: 1, opacity: 1, filter: "blur(0px)", duration: .28, ease: "power4.out" }, at + i * st); }); return end(w.length, st, .28); }
-    if (how === "tilt") { const w = split(node, "words", true), st = each ?? .07; tl.fromTo(w, { yPercent: 138, rotate: 7, transformOrigin: "0% 100%" }, { yPercent: 0, rotate: 0, duration: .62, ease: ease.arrive, stagger: st }, at); return end(w.length, st, .62); }
-    const w = split(node, "words", true), st = each ?? .075; tl.fromTo(w, { yPercent: 138 }, { yPercent: 0, duration: .62, ease: ease.arrive, stagger: st }, at); return end(w.length, st, .62);
+    if (how === "blur") { const w = split(node), st = each ?? .07; tl.fromTo(w, { opacity: 0, y: 14 * s, filter: `blur(${9 * s}px)` }, { opacity: 1, y: 0, filter: "blur(0px)", duration: .55, ease: ease.soft, stagger: st }, at); return end(w.length, st, .55); }
+    if (how === "ink") { const w = split(node), st = each ?? .085; tl.fromTo(w, { opacity: .16 }, { opacity: 1, duration: .32, ease: "sine.inOut", stagger: st }, at); return end(w.length, st, .32); }
+    if (how === "chars") { const w = split(node, "chars"), st = each ?? Math.min(.045, .6 / w.length); tl.fromTo(w, { opacity: 0, yPercent: 24, filter: `blur(${5 * s}px)` }, { opacity: 1, yPercent: 0, filter: "blur(0px)", duration: .55, ease: ease.soft, stagger: st }, at); return end(w.length, st, .55); }
+    if (how === "wipe") { const d = o.dur ?? .8; tl.fromTo(node, { clipPath: "inset(-20% 106% -25% -5%)" }, { clipPath: "inset(-20% -5% -25% -5%)", duration: d, ease: ease.swing }, at); return at + d; }
+    if (how === "track") { const d = o.dur ?? 1.1; tl.fromTo(node, { letterSpacing: ".32em", opacity: 0, filter: `blur(${7 * s}px)` }, { letterSpacing: o.tracking ?? getComputedStyle(node).letterSpacing, opacity: 1, filter: "blur(0px)", duration: d, ease: ease.arrive }, at); return at + d; }
+    if (how === "whip") { const d = o.dur ?? .7, from = o.from === "right" ? 1 : -1; return travel(node, { x: [from * W * .7, 0] }, at, d, "arrive", { fade: true }); }
+    if (how === "drop") { const w = split(node), st = each ?? .06; w.forEach((x, i) => { tl.fromTo(x, { scale: 1.35, opacity: 0, filter: `blur(${12 * s}px)` }, { scale: 1, opacity: 1, filter: "blur(0px)", duration: .5, ease: ease.soft }, at + i * st); }); return end(w.length, st, .5); }
+    if (how === "tilt") { const w = split(node, "words", true), st = each ?? .07; tl.fromTo(w, { yPercent: 138, rotate: 7, transformOrigin: "0% 100%" }, { yPercent: 0, rotate: 0, duration: .9, ease: ease.arrive, stagger: st }, at); return end(w.length, st, .9); }
+    const w = split(node, "words", true), st = each ?? .075; tl.fromTo(w, { yPercent: 138 }, { yPercent: 0, duration: .9, ease: ease.arrive, stagger: st }, at); return end(w.length, st, .9);
   }
-  // exits are about half as long as entrances
-  function leave(node, how = "blur", at = D - .26, o = {}) {
-    node = q(node); const d = o.dur ?? .22; at = Math.max(0, at);
-    if (how === "wipe") tl.fromTo(node, { clipPath: "inset(-20% -5% -25% -5%)" }, { clipPath: "inset(-20% -5% -25% 106%)", duration: d + .06, ease: ease.leave, immediateRender: false }, at);
+  // exits are seen too: a bit shorter than entrances, never a blink, finished by the last frame
+  function leave(node, how = "blur", at, o = {}) {
+    node = q(node); const d = o.dur ?? .45; at = Math.max(0, Math.min(at ?? D, D - d - .03)); flags.left = true;
+    if (how === "wipe") tl.fromTo(node, { clipPath: "inset(-20% -5% -25% -5%)" }, { clipPath: "inset(-20% -5% -25% 106%)", duration: d, ease: ease.leave, immediateRender: false }, at);
     else if (how === "whip") travelOut(node, (o.to === "left" ? -1 : 1) * W * .9, at, d);
     else if (how === "cut") tl.set(node, { autoAlpha: 0 }, at);
     else if (how === "shrink") tl.to(node, { scale: .86, opacity: 0, duration: d, ease: ease.leave }, at);
     else if (how === "up") tl.to(node, { y: `-=${60 * s}`, opacity: 0, duration: d, ease: ease.leave }, at);
-    else tl.to(node, { opacity: 0, filter: `blur(${9 * s}px)`, duration: d, ease: "power1.in" }, at);
+    else tl.to(node, { opacity: 0, y: `-=${18 * s}`, filter: `blur(${10 * s}px)`, duration: d, ease: "sine.inOut" }, at);
     return at + d;
   }
   function travelOut(node, dist, at, d) { const set = smear(node, "x"), c = { p: 0 }; tl.to(c, { p: 1, duration: d, ease: "none", onUpdate: () => { const k = c.p ** 3; gsap.set(node, { x: dist * k }); set(c.p > 0 && c.p < 1 ? 3 * c.p * c.p * dist * .02 : 0); } }, at); }
@@ -148,15 +152,38 @@ window.Motion = function (P, K) {
     const gr = layer(`background-image:${grain(k === "paper" ? .2 : .09)};mix-blend-mode:${dark ? "soft-light" : "multiply"}`); gr.className = "grain";
     stage.prepend(g);
     const at = o.at ?? 0;
-    if (o.enter === "wipe") tl.fromTo(g, { clipPath: "inset(100% 0 0 0)" }, { clipPath: "inset(0% 0 0 0)", duration: .5, ease: ease.swing }, at);
-    else if (o.enter === "iris") tl.fromTo(g, { clipPath: `circle(0% at ${lx}% ${ly}%)` }, { clipPath: `circle(150% at ${lx}% ${ly}%)`, duration: .55, ease: ease.move }, at);
-    if (o.exit === "wipe") tl.fromTo(g, { clipPath: "inset(0 0 0% 0)" }, { clipPath: "inset(0 0 100% 0)", duration: .4, ease: ease.swing, immediateRender: false }, D - .4);
-    else if (o.exit === "iris") tl.fromTo(g, { clipPath: `circle(150% at ${lx}% ${ly}%)` }, { clipPath: `circle(0% at ${lx}% ${ly}%)`, duration: .4, ease: ease.move, immediateRender: false }, D - .4);
+    if (o.enter) flags.enter = true; if (o.exit) flags.exit = true; flags.ground = true;
+    if (o.enter === "wipe") { flags.enter = false; flags.enterAt = at; }  // the whole scene comes in behind one soft edge, see curtain()
+    else if (o.enter === "iris") tl.fromTo(g, { clipPath: `circle(0% at ${lx}% ${ly}%)` }, { clipPath: `circle(150% at ${lx}% ${ly}%)`, duration: .9, ease: ease.swing }, at);
+    if (o.exit === "wipe") flags.exit = false;
+    else if (o.exit === "iris") tl.fromTo(stage, { clipPath: `circle(150% at ${lx}% ${ly}%)` }, { clipPath: `circle(0% at ${lx}% ${ly}%)`, duration: .65, ease: ease.swing, immediateRender: false }, D - .68);
     g.base = base; g.ink = dark ? "#ffffff" : "#141417"; g.accentText = C.accentOn(base);
     stage.style.color = g.ink; return g;
   }
+  // a full scene comes and goes behind one soft edge that keeps moving in the same direction
+  function curtain(dir, enter, exit) {
+    const deg = { up: 0, down: 180, left: 270, right: 90 }[dir] ?? 0, soft = 22, c = { i: enter ? 0 : 1, o: 0 };
+    const paint = () => {
+      const m = [];
+      if (c.i < 1) { const e = c.i * (100 + soft); m.push(`linear-gradient(${deg}deg,#000 ${e - soft}%,transparent ${e}%)`); }
+      if (c.o > 0) { const e = c.o * (100 + soft); m.push(`linear-gradient(${deg}deg,transparent ${e - soft}%,#000 ${e}%)`); }
+      stage.style.webkitMaskImage = m.join(",") || "none"; stage.style.webkitMaskComposite = "source-in";
+    };
+    if (enter) { tl.fromTo(c, { i: 0 }, { i: 1, duration: .85, ease: ease.swing, onUpdate: paint }, flags.enterAt || 0); paint(); }
+    if (exit) tl.fromTo(c, { o: 0 }, { o: 1, duration: .75, ease: ease.swing, immediateRender: false, onUpdate: paint }, Math.max(.9, D - .8));
+  }
+  // called after the scene is built: what the scene itself did not take care of
+  function finish() {
+    if (P.covers === "full") {
+      const dir = P.curtain || ["up", "left", "up", "right"][String(P.title || P.html || "").length % 4], room = D > 1.8;
+      curtain(dir, flags.ground && !flags.enter, room && !flags.exit);
+      // the camera never quite stops, so a finished layout does not freeze
+      if (P.still !== true) tl.fromTo(stage, { scale: 1 }, { scale: 1 + Math.min(.045, .009 * D), transformOrigin: "50% 46%", duration: D, ease: "none" }, 0);
+    } else if (!flags.left && D > 1) tl.to(stage, { opacity: 0, duration: .45, ease: "sine.inOut" }, D - .48);
+  }
+
   // darken the footage a little where text sits (instead of a box)
-  function scrim(side = "bottom", o = .55) { const n = document.createElement("div"); n.className = "abs scrim"; const a = { bottom: 0, top: 180, left: 90, right: 270 }[side] ?? 0; n.style.cssText = `inset:0;background:linear-gradient(${a}deg,rgba(0,0,0,${o}),rgba(0,0,0,${o * .5}) 24%,transparent 52%)`; stage.prepend(n); tl.fromTo(n, { opacity: 0 }, { opacity: 1, duration: .3, ease: "none" }, 0); tl.to(n, { opacity: 0, duration: .22, ease: "none" }, D - .24); return n; }
+  function scrim(side = "bottom", o = .55) { const n = document.createElement("div"); n.className = "abs scrim"; const a = { bottom: 0, top: 180, left: 90, right: 270 }[side] ?? 0; n.style.cssText = `inset:0;background:linear-gradient(${a}deg,rgba(0,0,0,${o}),rgba(0,0,0,${o * .5}) 24%,transparent 52%)`; stage.prepend(n); tl.fromTo(n, { opacity: 0 }, { opacity: 1, duration: .6, ease: "sine.inOut" }, 0); tl.to(n, { opacity: 0, duration: .5, ease: "sine.inOut" }, D - .53); return n; }
 
   // ---------------------------------------------------------------- 3D
   // M.three((T) => { ...build with T.scene, T.camera; return (t) => {pose at second t} }, {fov, box:[x,y,w,h]})
@@ -177,10 +204,16 @@ window.Motion = function (P, K) {
       picture: (src, w, h, rad = .1) => { const t = new X.TextureLoader().load(src, () => frame()); t.colorSpace = X.SRGBColorSpace; const g = new X.Group(), b = api.box(w, h, .08, Math.min(.04, rad), api.mat("#ffffff")); const p = new X.Mesh(new X.PlaneGeometry(w * .97, h * .97), new X.MeshBasicMaterial({ map: t, toneMapped: false })); p.position.z = .042; g.add(b, p); return g; },
       ramp: (t, a, b, e = "move") => gsap.parseEase(ease[e] || e)(clamp((t - a) / (b - a))) };
     const pose = build(api) || (() => {}), c = { t: 0 };
-    function frame() { pose(c.t); R.render(scene, camera); }
+    // the camera glides around the object from the first frame to the last (o.orbit degrees, 0 = locked)
+    const arc = (o.orbit ?? 9) * Math.PI / 180, Y = new X.Vector3(0, 1, 0), turn = new X.Quaternion();
+    function frame() {
+      pose(c.t); const p0 = camera.position.clone(), q0 = camera.quaternion.clone(), k = c.t / D;
+      if (arc) { const a = arc * (k - .5); camera.position.applyAxisAngle(Y, a).multiplyScalar(1.03 - .06 * k); camera.quaternion.premultiply(turn.setFromAxisAngle(Y, a)); }
+      R.render(scene, camera); camera.position.copy(p0); camera.quaternion.copy(q0);
+    }
     frame(); tl.fromTo(c, { t: 0 }, { t: D, duration: D, ease: "none", onUpdate: frame }, 0); api.canvas = cv; return api;
   }
 
   const fit = (node, maxW, max = 400, min = 24) => { node = q(node); let z = max * s; node.style.whiteSpace = "nowrap"; node.style.fontSize = z + "px"; const w = node.scrollWidth; if (w > maxW) node.style.fontSize = Math.max(min * s, z * maxW / w) + "px"; return parseFloat(node.style.fontSize); };
-  return { P, K, W, H, D, s, stage, tl, ease, C, F, rand, clamp, mix, alpha, bright, contrast, split, reveal, leave, travel, count, draw, ground, scrim, three, fit, grain, q };
+  return { P, K, W, H, D, s, stage, tl, ease, C, F, rand, clamp, mix, alpha, bright, contrast, split, reveal, leave, travel, count, draw, ground, scrim, three, fit, grain, q, finish, exit: (how) => { flags.exit = how === "cut"; } };
 };
