@@ -1,6 +1,6 @@
 """Offline tests: audio analysis, Fusion .setting syntax (parsed by a real Lua), and the
 MCP tools against a fake Resolve. Run: python -m pytest tests  (needs numpy, lupa)."""
-import os, sys, json, wave, tempfile, urllib.parse, urllib.error
+import os, sys, json, time, wave, tempfile, urllib.parse, urllib.error
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["AMG_WORK_DIR"] = tempfile.mkdtemp()
@@ -966,6 +966,51 @@ def test_subtitle_styles_per_client():
     ch = S.phrases(words, S.clean({"name": "I", **S.FAMILIES["Editorial"]}), 0, 1.5, [], {"grind"})
     assert ch[0]["role"] == "hook" and len(ch[0]["words"]) == 4 and all(len(c["words"]) >= 2 for c in ch)
     assert sum(len(c["words"]) for c in ch) == len(words) and all(a["end"] <= b["start"] + .001 for a, b in zip(ch, ch[1:]))
+
+
+TALK = ("Why is your coffee so bitter? Most people blame the beans, but it is the grind. Now look inside the cup. "
+        "Water needs 25 seconds to do its job! Too coarse and it runs through. Grind finer and the coffee tastes sweeter.").split()
+
+
+def test_titles_are_made_without_claude():
+    from amg import brand as bk, drafts, projects, resolve_bridge as rb, server as srv, titles, transcribe
+    from amg import panel_server as ps
+    rb._resolve = FakeResolve(); tl = rb.timeline()
+    _, restore = _fakes(); orig = (transcribe.words, rb.render_timeline_audio)
+    transcribe.words = lambda *a: [{"text": w, "start": i * .4, "end": i * .4 + .35} for i, w in enumerate(TALK)]
+    rb.render_timeline_audio = lambda: "/x.wav"
+    try:
+        projects.create(tempfile.mkdtemp())
+        tl.tracks["audio"][0].append(FakeItem("voice", 86400, 86600))
+        assert titles.state()["words"] == [] and titles.listen()
+        for _ in range(100):
+            if not titles.JOB["running"]:
+                break
+            time.sleep(.05)
+        st = titles.state()
+        assert not st["job"]["error"] and not st["outdated"] and st["client"] is None and len(st["styles"]) == 3
+        keys = [w["t"] for w in st["words"] if w["k"]]
+        assert "25" in keys and "is" not in keys and "the" not in keys and len(TALK) / 8 < len(keys) < len(TALK) / 3
+        assert not any(a["k"] and b["k"] for a, b in zip(st["words"], st["words"][1:]))
+        assert st["moments"] and all(a >= 3 for a, _ in st["moments"])
+        titles.set_word(0, True); titles.set_word(1, new_text="was it"); w = titles.words()
+        assert w[0]["key"] and [x["text"] for x in w[:4]] == ["Why", "was", "it", "your"] and w[2]["end"] == .75
+        d = titles.make()
+        assert d["template"] == "Styled" and {c["role"] for c in d["props"]["chunks"]} == {"hook", "main", "accent"}
+        assert d["props"]["chunks"][0]["words"][0].get("key")
+        titles.set_options({"accents": "off", "hook": 0, "style": 1})
+        d2 = titles.make()  # replaced, not added on top
+        assert d2["id"] == d["id"] and len(drafts.load()) == 1 and {c["role"] for c in d2["props"]["chunks"]} == {"main"}
+        assert d2["props"]["style"]["name"] == titles.styles()[1]["name"] != d["props"]["style"]["name"]
+        tl.tracks["audio"][0][0].e -= 25
+        assert titles.state()["outdated"]
+        data = json.load(open(titles.handoff(), encoding="utf-8"))
+        assert data["folder"] == projects.active()["folder"] and data["client"] is None and data["words"][0]["accent"]
+        ps.save_settings({"ai": "off"}); assert ps.load_settings()["ai"] == "off"
+    finally:
+        ps.save_settings({"ai": "on"})
+        transcribe.words, rb.render_timeline_audio = orig
+        restore()
 
 
 def test_pro_mode_opens_the_web_and_fast_does_not():

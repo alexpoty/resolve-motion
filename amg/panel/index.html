@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Resolve Motion v0.0.11</title>
+<title>Resolve Motion v0.0.12</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
@@ -210,6 +210,17 @@
   .why { color:var(--dim); font-size:12px; line-height:1.45; } .why b { color:var(--text); font-weight:600; }
   .fixes { display:flex; flex-wrap:wrap; gap:6px; }
   .fixes .btn { padding:5px 11px; font-size:11px; }
+  /* hub: titles screen, Claude switch */
+  #aichip { font-size:11px; } #aichip::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--ok); margin-right:6px; vertical-align:1px; }
+  body.local #aichip::before { background:var(--dim); }
+  body.local #refhint { visibility:hidden; }
+  #localnote { display:none; margin-bottom:14px; } body.local #localnote { display:block; }
+  body.local .needs-ai, body.local .fixes, body.local #intro, body.local #intro .tiles, body.local .dock .composer, body.local .refbar { display:none; }
+  .trow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; } .trow select { width:auto; padding:6px 8px; font-size:12px; }
+  #twords { max-height:230px; overflow:auto; margin:10px 0 8px; line-height:1.9; font-size:14px; } #twords:empty { display:none; }
+  .w { padding:2px 4px; border-radius:6px; cursor:pointer; } .w:hover { background:var(--raised); } .w.k { background:var(--acc); color:#fff; }
+  .w.h { color:#ffcf9a; } .w.k.h { color:#fff; } .w.a { box-shadow:inset 0 -2px 0 var(--acc-hi); border-radius:6px 6px 2px 2px; }
+  #twords input { width:120px; padding:2px 6px; font-size:14px; }
   /* subtitle styles */
   .substyles { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; }
   .sub { padding:0; text-align:left; border:1px solid var(--line); border-radius:var(--r-card); overflow:hidden; background:linear-gradient(180deg, #141418, #0f0f12); color:var(--text); cursor:pointer; }
@@ -240,15 +251,16 @@
   <div class="top">
     <span class="dot" id="dot"></span><span class="logo">Resolve Motion</span>
     <span style="flex:1"></span>
-    <button class="icon" id="newchat" title="New chat">↺</button>
+    <button class="chip" id="aichip" title=""></button>
+    <button class="icon" id="gear" title="Settings">⚙</button>
   </div>
   <div class="top">
     <button class="brandchip" id="brandchip" title="Switch client"><span class="dots" id="chipdots"></span><b id="chipname">—</b></button>
     <div class="seg" id="tabs" style="flex:1">
-      <button data-tab="projects" class="on">Projects</button><button data-tab="chat">Chat</button><button data-tab="preview">Preview</button><button data-tab="clients">Clients</button><button data-tab="settings">Settings</button>
+      <button data-tab="projects" class="on">Projects</button><button data-tab="chat">Motion</button><button data-tab="titles">Titles</button><button data-tab="preview">Preview</button><button data-tab="clients">Clients</button>
     </div>
   </div>
-  <div class="statbar"><span id="where">connecting…</span><span id="sb_client">Client: —</span><span id="sb_look">Look: —</span><span>v0.0.11</span></div>
+  <div class="statbar"><span id="where">connecting…</span><span id="sb_client">Client: —</span><span id="sb_look">Look: —</span><span>v0.0.12</span></div>
 </header>
 <div id="target"><span id="tmsg"></span><button class="btn" id="tswitch">Open its timeline</button><button class="btn" id="tuse">Use this timeline</button></div>
 
@@ -272,6 +284,7 @@
   <!-- ======================= CHAT ======================= -->
   <section class="tab" id="tab-chat">
     <div class="scroll" id="chatscroll">
+      <div class="card" id="localnote"><b>Local mode</b><div class="hint" style="margin:4px 0 10px">Claude is off, so nothing here spends your limit. Titles, Preview, Clients and rendering keep working.</div><button class="btn primary" id="aion">Turn Claude on</button></div>
       <div id="intro">
         <div class="welcome">Make the edit move.</div>
         <div class="hint" style="margin:-6px 0 12px;font-size:12px">Pick a tile or type a request. Drop references or a reel link anywhere in this window.</div>
@@ -300,12 +313,37 @@
         <textarea id="input" rows="1" placeholder="e.g. big hook “Denied?”, list of problems as pills"></textarea>
         <button id="send" title="Send (Enter)">↑</button>
       </div>
-      <div class="row hint" style="justify-content:space-between"><span id="refhint">Selected references are sent with your message</span><a href="#" id="openroot" style="color:var(--dim)">Project folder ↗</a></div>
+      <div class="row hint" style="justify-content:space-between"><span id="refhint">Selected references are sent with your message</span><span><a href="#" id="newchat" style="color:var(--dim);margin-right:12px">New chat ↺</a><a href="#" id="openroot" style="color:var(--dim)">Project folder ↗</a></span></div>
     </div>
     <input type="file" id="file" multiple accept="image/*,video/*" hidden>
   </section>
 
 
+  <!-- ======================= TITLES ======================= -->
+  <section class="tab" id="tab-titles">
+    <div class="scroll">
+      <div class="phead"><div class="welcome">Kinetic titles.</div><button class="btn" id="tkc" title="Every setting of the subtitles in a separate window, with this project, its words and its client">Open in KineCaps</button></div>
+      <div class="hint" id="tnoproj">Create or open a project first.</div>
+      <div id="tbody">
+        <div class="card">
+          <div class="trow"><b>Speech</b><span class="hint" id="tcount" style="flex:1"></span>
+            <select id="tlang" title="Language of the speech"><option value="">Auto language</option><option value="en">English</option><option value="ru">Russian</option><option value="uk">Ukrainian</option></select>
+            <select id="tmodel" title="Whisper model, runs on this Mac"><option value="small">Fast</option><option value="medium">Accurate</option><option value="large">Best</option></select>
+            <button class="btn" id="tlisten">Listen</button></div>
+          <div id="twords"></div>
+          <div class="hint" id="thint">Click a word to make it a key word. Double-click to fix its text.</div>
+        </div>
+        <h3>Style</h3>
+        <div class="substyles" id="tstyles"></div>
+        <div class="hint" id="tstylehint" style="margin-top:6px"></div>
+        <div class="trow" style="margin-top:14px;align-items:flex-start;gap:24px">
+          <div><label class="f" style="margin-top:0">Hook at the start</label><div class="chips" id="thook"><button class="chip" data-v="0">Off</button><button class="chip" data-v="2">2 s</button><button class="chip" data-v="3">3 s</button><button class="chip" data-v="5">5 s</button></div></div>
+          <div><label class="f" style="margin-top:0">Accent phrases</label><div class="chips" id="taccents"><button class="chip" data-v="off">Off</button><button class="chip" data-v="few">Few</button><button class="chip" data-v="more">More</button></div></div>
+        </div>
+        <div class="savebar"><button class="btn primary" id="tmake">Make subtitles</button><span class="hint" id="tmsg2">Made on this Mac, no Claude limit used.</span></div>
+      </div>
+    </div>
+  </section>
   <!-- ======================= PREVIEW ======================= -->
   <section class="tab" id="tab-preview">
     <div class="scroll">
@@ -331,7 +369,7 @@
       <div id="subbox" style="display:none">
         <h3>Subtitle styles</h3>
         <div class="substyles" id="substyles"></div>
-        <div class="row" style="margin-top:10px"><button class="btn" id="subagain" title="Free, made on this Mac from the client's colors and fonts">Make another set</button><button class="btn" id="subai" title="Claude studies the client and designs three styles. Uses your Claude limit once.">Design with Claude</button><span class="hint" id="submsg"></span></div>
+        <div class="row" style="margin-top:10px"><button class="btn" id="subagain" title="Free, made on this Mac from the client's colors and fonts">Make another set</button><button class="btn needs-ai" id="subai" title="Claude studies the client and designs three styles. Uses your Claude limit once.">Design with Claude</button><span class="hint" id="submsg"></span></div>
         <div class="hint" style="margin-top:6px">Click a style to use it for this client. Every style has a hook, a main and an accent part.</div>
       </div>
 
@@ -445,11 +483,16 @@ function showTab(t) {
   $$(".tab").forEach(x => x.classList.toggle("on", x.id === "tab-" + t));
   if (t === "projects") loadProjects();
   if (t === "clients") loadClients();
+  if (t === "titles") loadTitles(); else clearTimeout(tPoll);
+  $("#gear").classList.toggle("on", t === "settings");
   if (t === "preview") openPreview(); else pausePreview();
   if (t === "settings") loadSettings();
 }
 $$("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 $("#brandchip").onclick = () => showTab("clients");
+$("#gear").onclick = () => showTab("settings");
+const setAi = async on => { await post("/api/settings", { ai: on ? "on" : "off" }); await refresh(); };
+$("#aichip").onclick = () => setAi(document.body.classList.contains("local")); $("#aion").onclick = () => setAi(true);
 
 // ---------------- projects
 let formMode = { kind: "new" };
@@ -541,6 +584,8 @@ async function refresh() {
     const c = s.kit?.colors || {};
     $("#chipdots").innerHTML = [c.accent, c.surface, c.text].filter(Boolean).map(x => `<i style="background:${esc(x)}"></i>`).join("");
     window._status = s; drawTarget(s);
+    const local = s.settings?.ai === "off"; document.body.classList.toggle("local", local);
+    $("#aichip").textContent = local ? "Local" : "Claude on"; $("#aichip").title = local ? "Claude is off, everything runs on this Mac. Click to turn it on." : "Requests in Motion use your Claude limit. Click for Local mode.";
     const nc = !s.active_brand || s.active_brand === "clean_pills"; $("#sb_client").textContent = "Client: " + (nc ? "none (from reel)" : s.active_brand);
     const lk = s.settings?.look || "clean"; $("#sb_look").textContent = "Look: " + lk[0].toUpperCase() + lk.slice(1);
     return s;
@@ -609,7 +654,7 @@ $("#input").addEventListener("input", grow);
 $("#input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
 $("#send").onclick = () => send();
 $$(".tile").forEach(b => b.onclick = () => send(b.dataset.q));
-$("#newchat").onclick = async () => { await post("/api/new_chat"); $("#log").innerHTML = ""; $("#intro").style.display = ""; };
+$("#newchat").onclick = async e => { e.preventDefault(); await post("/api/new_chat"); $("#log").innerHTML = ""; $("#intro").style.display = ""; };
 $("#openroot").onclick = e => { e.preventDefault(); post("/api/open_folder", { which: "root" }); };
 
 // ---------------- references
@@ -1014,6 +1059,67 @@ async function loadClients(select) {
     $("#fontlist").innerHTML = (f.fonts || []).map(x => `<option value="${esc(x.family)}">${esc(x.styles.join(", "))}</option>`).join("");
   }
 }
+// small looping pages, one per subtitle style
+function drawStyles(box, name, list, active, ver, pick) {
+  box.innerHTML = "";
+  list.forEach((s, i) => {
+    const b = document.createElement("button"); b.className = "sub" + (i === active ? " on" : ""); b.title = s.note || "";
+    b.innerHTML = `<div class="scr"><iframe scrolling="no" tabindex="-1" src="/substyle/${encodeURIComponent(name)}/${i}/index.html?v=${ver}-${Date.now()}"></iframe></div><div class="cap"><b>${esc(s.name)}</b><span class="hint">${i === active ? "In use" : "Click to use"}</span></div>`;
+    b.onclick = () => pick(i); box.appendChild(b);
+  });
+  const t0 = performance.now(); cancelAnimationFrame(subRaf);
+  const loop = now => {
+    if (!box.closest(".tab").classList.contains("on")) return;
+    box.querySelectorAll(".scr").forEach(x => { const f = x.firstChild; f.style.transform = `scale(${x.clientWidth / 1080})`; try { f.contentWindow.__timelines?.main?.seek(((now - t0) / 1000) % 6.4, false); } catch (e) {} });
+    subRaf = requestAnimationFrame(loop);
+  };
+  subRaf = requestAnimationFrame(loop);
+}
+
+// ---------------- kinetic titles
+let T = null, tPoll = 0, tKey = "";
+async function loadTitles() { await refresh(); drawTitles(await api("/api/titles")); }
+function drawTitles(r) {
+  clearTimeout(tPoll);
+  if (r.error) { $("#tmsg2").textContent = r.error; return; }
+  const none = r.project === false; $("#tnoproj").style.display = none ? "" : "none"; $("#tbody").style.display = none ? "none" : ""; $("#tkc").style.display = none || !r.kinecaps ? "none" : "";
+  if (none) return;
+  T = r; const o = r.options, w = r.words, run = r.job.running;
+  $("#tlang").value = o.language; $("#tmodel").value = o.model;
+  $("#tlisten").disabled = run; $("#tlisten").textContent = run ? "Listening…" : w.length ? "Listen again" : "Listen"; $("#tlisten").classList.toggle("primary", !w.length);
+  $("#tcount").textContent = run ? "Whisper is working on this Mac. The first time it downloads the model." : r.job.error || (r.outdated ? "The edit changed since. Listen again." : w.length ? `${w.length} words` : "Not recognized yet");
+  $("#thint").style.display = w.length ? "" : "none"; $("#tmake").disabled = run || !w.length; $("#tkc").disabled = !w.length;
+  $("#tmake").textContent = r.made ? "Remake subtitles" : "Make subtitles";
+  const h = w.length && w[0].s < 1.5 ? w[0].s + o.hook : -1, acc = x => r.moments.some(m => m[0] <= (x.s + x.e) / 2 && (x.s + x.e) / 2 < m[1]);
+  $("#twords").innerHTML = w.map((x, i) => `<span class="w${x.k ? " k" : ""}${x.s < h ? " h" : ""}${acc(x) ? " a" : ""}" data-i="${i}" title="${fmtT(x.s)}${x.s < h ? " · hook" : acc(x) ? " · accent phrase" : ""}">${esc(x.t)}</span>`).join(" ");
+  pickChip("#thook", String(Math.round(o.hook))); pickChip("#taccents", o.accents);
+  const key = JSON.stringify([r.client_key, r.styles, o.style, window._status?.kit, window._status?.settings?.look]);
+  if (key !== tKey || !$("#tstyles").children.length) { tKey = key; drawStyles($("#tstyles"), r.client_key, r.styles.map(name => ({ name })), o.style, "t", i => titlesPost("options", { style: i })); }
+  $("#tstylehint").textContent = r.client ? `Made for ${r.client}. More sets are in Clients.` : "No client selected. Choose one in Clients to get styles in its own colors and fonts.";
+  if (run) tPoll = setTimeout(async () => { if ($("#tab-titles").classList.contains("on")) drawTitles(await api("/api/titles")); }, 1500);
+}
+const titlesPost = async (what, body) => { const r = await post("/api/titles_" + what, body); drawTitles(r); return r; };
+$("#tlisten").onclick = () => titlesPost("listen", { language: $("#tlang").value, model: $("#tmodel").value, refresh: !!T?.words.length });
+$$("#thook .chip").forEach(b => b.onclick = () => titlesPost("options", { hook: Number(b.dataset.v) }));
+$$("#taccents .chip").forEach(b => b.onclick = () => titlesPost("options", { accents: b.dataset.v }));
+let wClick = 0;
+$("#twords").onclick = e => {
+  const s = e.target.closest(".w"); if (!s || e.detail > 1) return; clearTimeout(wClick);
+  wClick = setTimeout(() => titlesPost("word", { i: +s.dataset.i, key: !T.words[s.dataset.i].k }), 230);  // a double click edits instead
+};
+$("#twords").ondblclick = e => {
+  const s = e.target.closest(".w"); if (!s) return; clearTimeout(wClick);
+  const i = +s.dataset.i, f = document.createElement("input"); f.value = T.words[i].t; s.replaceWith(f); f.focus(); f.select(); let done = false;
+  const end = save => { if (done) return; done = true; save && f.value.trim() !== T.words[i].t ? titlesPost("word", { i, text: f.value }) : drawTitles(T); };
+  f.onblur = () => end(true); f.onkeydown = k => { if (k.key === "Enter") end(true); if (k.key === "Escape") end(false); };
+};
+$("#tmake").onclick = async () => {
+  const b = $("#tmake"); b.disabled = true; $("#tmsg2").textContent = "Making the subtitles…";
+  const r = await post("/api/titles_make"); b.disabled = false;
+  if (r.error) return $("#tmsg2").textContent = r.error;
+  $("#tmsg2").textContent = "Made on this Mac, no Claude limit used."; await loadDrafts(); P.sel = r.draft.id; showTab("preview");
+};
+$("#tkc").onclick = async () => { $("#tkc").disabled = true; $("#tmsg2").textContent = "Opening KineCaps…"; const r = await post("/api/titles_kinecaps"); $("#tkc").disabled = false; $("#tmsg2").textContent = r.error || "KineCaps opened with this project."; };
 let subRaf = 0;
 async function loadSubs(name, body = {}) {
   const saved = (window._status?.saved_brands || []).includes(name), box = $("#subbox");
@@ -1021,20 +1127,7 @@ async function loadSubs(name, body = {}) {
   const r = await post("/api/subtitle_styles", { name, ...body }); subStyles[name] = r.styles || [];
   if (r.error) { $("#submsg").textContent = r.error; return; }
   if (editing !== name) return;
-  $("#substyles").innerHTML = "";
-  (r.styles || []).forEach((s, i) => {
-    const b = document.createElement("button"); b.className = "sub" + (i === r.active ? " on" : ""); b.title = s.note || "";
-    b.innerHTML = `<div class="scr"><iframe scrolling="no" tabindex="-1" src="/substyle/${encodeURIComponent(name)}/${i}/index.html?v=${r.take}-${Date.now()}"></iframe></div><div class="cap"><b>${esc(s.name)}</b><span class="hint">${i === r.active ? "In use" : "Click to use"}</span></div>`;
-    b.onclick = () => loadSubs(name, { active: i });
-    $("#substyles").appendChild(b);
-  });
-  const t0 = performance.now();
-  const loop = now => {
-    if (!$("#tab-clients").classList.contains("on")) return;
-    $$("#substyles .scr").forEach(x => { const f = x.firstChild; f.style.transform = `scale(${x.clientWidth / 1080})`; try { f.contentWindow.__timelines?.main?.seek(((now - t0) / 1000) % 6.4, false); } catch (e) {} });
-    subRaf = requestAnimationFrame(loop);
-  };
-  subRaf = requestAnimationFrame(loop);
+  drawStyles($("#substyles"), name, r.styles || [], r.active, r.take, i => loadSubs(name, { active: i }));
 }
 $("#subagain").onclick = () => { $("#submsg").textContent = ""; loadSubs(editing, { again: true }); };
 $("#subai").onclick = async () => {

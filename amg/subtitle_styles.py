@@ -164,7 +164,7 @@ def pick(work_dir: str, wanted: str | None) -> dict | None:
 
 
 def phrases(words: list, style: dict, t0: float, hook_end: float, accents: list, keys: set) -> list:
-    """Cut speech into phrases. accents: [[start, end], ...] moments that use the accent role.
+    """Cut speech into phrases. A word is a key word when it has "key" or its text is in keys. accents: [[start, end], ...] moments that use the accent role.
     words: [{word|text, start, end}] in timeline seconds; the result is relative to t0."""
     def role(w):
         if w["start"] < hook_end:
@@ -215,5 +215,5 @@ def phrases(words: list, style: dict, t0: float, hook_end: float, accents: list,
         end = min(nxt, g[-1]["end"] + 0.6)
         out.append({"start": round(g[0]["start"] - t0, 3), "end": round(max(end, g[0]["start"] + 0.2) - t0, 3), "role": kind,
                     "words": [{"t": text(w).rstrip(",.;:"), "start": round(w["start"] - t0, 3), "end": round(w["end"] - t0, 3),
-                               **({"key": True} if text(w).lower().strip(".,!?:;…\"'") in keys else {})} for w in g]})
+                               **({"key": True} if w.get("key") or text(w).lower().strip(".,!?:;…\"'") in keys else {})} for w in g]})
     return out

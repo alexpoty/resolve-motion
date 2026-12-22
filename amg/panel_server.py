@@ -27,6 +27,7 @@ from . import footage
 from . import projects
 from . import resolve_bridge as rb
 from . import subtitle_styles as subst
+from . import titles
 
 PORT = 47821
 UI_DIR = os.path.join(os.path.dirname(__file__), "panel")
@@ -37,7 +38,8 @@ VID_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 
 DEFAULT_SETTINGS = {"engine": "subscription", "model_subscription": "", "model_api": "claude-opus-5-5",
                     "effort": "medium", "api_key": "", "image_dirs": "",
-                    "motion_engine": "hyperframes", "save_dir": "", "preview_first": True, "look": "clean", "quality": "pro"}
+                    "motion_engine": "hyperframes", "save_dir": "", "preview_first": True, "look": "clean", "quality": "pro",
+                    "ai": "on"}
 
 
 def load_settings() -> dict:
@@ -161,7 +163,7 @@ def save_thumb(video: str) -> None:
 
 def switch_project(change):
     """Run a function that changes which project is open, then load that project's client, look and chat."""
-    if SESSION.busy or RENDER["running"] or PROXY["running"]:
+    if SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"]:
         raise projects.ProjectError("Motion is still working on the current project. Wait for it to finish or stop it.")
     p = change()
     p = projects.active()
@@ -220,7 +222,7 @@ def style_page(name: str, i: int) -> str:
     import hashlib
     from . import hyperframes_render as hfr
     kit = bk.load(rb.WORK_DIR, name)
-    style = subst.for_client(rb.WORK_DIR, name)["styles"][i]
+    style = titles.styles(name)[i]
     ver = [os.path.getmtime(os.path.join(hfr.HF_DIR, x)) for x in ("motion.js", "subs.js")]
     key = hashlib.sha1(json.dumps([style, load_settings()["look"], kit.get("keep_fonts"), kit.get("fonts"), kit.get("colors"), kit.get("text"), ver], sort_keys=True).encode()).hexdigest()[:12]
     base = os.path.join(rb.WORK_DIR, "cache", "substyles")
@@ -262,12 +264,12 @@ def start_render_all():
 # answers while no project is open
 NEEDS_PROJECT = {"/api/proxy": {"proxy": None, "running": False, "error": None, "size": [1080, 1920], "fps": 30.0},
                  "/api/drafts": {"drafts": [], "render": {}, "editable": {}}, "/api/refs": {"refs": []},
-                 "/api/media": {"error": "no project"}, "/api/file": {"error": "no project"}}
-NO_PROJECT_POST = ("/api/upload", "/api/chat", "/api/ref_", "/api/draft", "/api/proxy_render")
+                 "/api/titles": {"project": False}, "/api/media": {"error": "no project"}, "/api/file": {"error": "no project"}}
+NO_PROJECT_POST = ("/api/titles", "/api/upload", "/api/chat", "/api/ref_", "/api/draft", "/api/proxy_render")
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.11"
+    server_version = "ResolveMotion/0.0.12"
 
     def log_message(self, *a):  # quiet
         pass
@@ -388,6 +390,8 @@ class Handler(BaseHTTPRequestHandler):
             if not f.startswith(base + os.sep) or not os.path.isfile(f):
                 return self._json({"error": "not found"}, 404)
             return self._file(f, MIME.get(os.path.splitext(f)[1].lower(), "application/octet-stream"))
+        if u.path == "/api/titles":
+            return self._json(titles.state())
         if u.path == "/api/drafts":
             try:
                 items = drafts.with_state()
@@ -510,6 +514,8 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             return self._json({"error": "bad json"}, 400)
         if u.path == "/api/chat":
+            if load_settings()["ai"] == "off":
+                return self._json({"error": "Local mode is on: Claude is switched off. Turn it on at the top to send requests."}, 409)
             if SESSION.busy:
                 return self._json({"error": "Still working on the previous request"}, 409)
             msg = shown = (data.get("message") or "").strip()
@@ -578,6 +584,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if u.path.startswith("/api/project_"):
             return self._project(u.path[len("/api/project_"):], data)
+        if u.path.startswith("/api/titles"):
+            return self._titles(u.path[len("/api/titles"):].strip("_"), data)
         if u.path == "/api/drafts_look":
             look = data.get("look") if data.get("look") in ("clean", "trend", "reel") else "clean"
             save_settings({"look": look})
@@ -677,6 +685,31 @@ class Handler(BaseHTTPRequestHandler):
             except KeyError as e:
                 return self._json({"error": str(e)}, 404)
         self._json({"error": "not found"}, 404)
+
+    def _titles(self, what, data):
+        """Kinetic Titles: everything here runs on this Mac, without Claude."""
+        try:
+            if what == "options":
+                name = bk.active_name(rb.WORK_DIR)
+                if "style" in data and bk.is_saved(rb.WORK_DIR, name):  # the client's active style, used everywhere
+                    subst.store(rb.WORK_DIR, name, {**subst.for_client(rb.WORK_DIR, name), "active": int(data["style"])})
+                titles.set_options(data)
+            elif what == "word":
+                titles.set_word(int(data["i"]), data.get("key"), data.get("text"))
+            elif what == "listen":
+                titles.set_options({k: data[k] for k in ("language", "model") if k in data})
+                titles.listen(bool(data.get("refresh")))
+            elif what == "make":
+                if SESSION.busy or RENDER["running"]:
+                    return self._json({"error": "Motion is still working. Wait for it to finish."}, 409)
+                return self._json({"draft": titles.make()})
+            elif what == "kinecaps":
+                return self._json(titles.open_kinecaps())
+            else:
+                return self._json({"error": "not found"}, 404)
+            return self._json(titles.state())
+        except (KeyError, ValueError, TypeError, rb.ResolveError, OSError) as e:
+            return self._json({"error": str(e)}, 400)
 
     def _project(self, what, data):
         try:
