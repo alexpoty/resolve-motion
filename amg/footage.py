@@ -73,7 +73,8 @@ def probe(video: str) -> dict:
     f = re.search(r"([\d.]+) fps", err)
     if not m or not v:
         raise rb.ResolveError("Could not read the preview video")
-    return {"duration": int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]), "w": int(v[1]), "h": int(v[2]), "fps": float(f[1]) if f else 30.0}
+    made = re.search(r"creation_time\s*:\s*(\d{4}-\d\d-\d\dT[\d:]+)", err)       # when it was shot, UTC
+    return {"made": made[1] if made else None, "duration": int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]), "w": int(v[1]), "h": int(v[2]), "fps": float(f[1]) if f else 30.0}
 
 
 def scene_cuts(video: str, threshold: float = 0.32) -> list:

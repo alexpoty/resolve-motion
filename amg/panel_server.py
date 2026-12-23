@@ -755,9 +755,9 @@ class Handler(BaseHTTPRequestHandler):
     def _selects(self, what, data):
         """Selects: all local except "meaning", which asks Claude once."""
         try:
-            if what in ("find", "meaning", "tune", "build", "stage") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
+            if what in ("find", "meaning", "topics", "tune", "build", "stage") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
                 return self._json({"error": "Motion is still working. Wait for it to finish."}, 409)
-            if what not in ("stop", "options") and selects.busy():
+            if what not in ("stop", "options", "targets") and selects.busy():
                 return self._json({"error": "Selects is still working. Wait for it to finish or stop it."}, 409)
             if what == "find":
                 selects.set_options({k: data[k] for k in ("mode", "language", "model") if k in data})
@@ -781,17 +781,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(selects.next_stage(data.get("stage", ""), str(data.get("short") or "")))
             elif what == "local":
                 selects.choose_locally()
-            elif what in ("meaning", "tune"):
+            elif what in ("meaning", "tune", "topics"):
                 s = load_settings()
                 if s["ai"] == "off":
                     return self._json({"error": "Claude is switched off. The local choice keeps working."}, 409)
+                if what == "topics":
+                    selects.find_topics(s)
+                    return self._json({**selects.state(), "claude": True})
                 if what == "tune":
                     selects.tune(str(data["text"]), s)
                     return self._json({**selects.state(), "claude": True})
                 selects.set_options({k: data[k] for k in ("brief", "seconds") if k in data})
                 selects.choose_by_meaning(s)
             elif what == "build":
-                return self._json(selects.build(data.get("what", ""), data.get("layout", "one")))
+                return self._json(selects.build(data.get("what", ""), data.get("by", ""), bool(data.get("split")), data.get("into")))
+            elif what == "targets":
+                return self._json(selects.targets())
             else:
                 return self._json({"error": "not found"}, 404)
             return self._json({**selects.state(), "claude": load_settings()["ai"] != "off"})

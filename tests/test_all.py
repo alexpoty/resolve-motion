@@ -1172,6 +1172,7 @@ def _selects_project(monkey):
     class NewTL(FakeTL):
         def __init__(self, n): super().__init__(); self.name, self.tracks, self.sets, self.marks = n, {"video": [[]], "audio": [[]], "subtitle": []}, {}, []
         def SetSetting(self, k, v): self.sets[k] = v; return True
+        def GetEndFrame(self): return max([x.e for t in self.tracks["video"] for x in t], default=86400)
         def AddMarker(self, *a): self.marks.append(a); return True
     mp.CreateEmptyTimeline = lambda n: (p.tls.append(NewTL(n)), p.tls[-1])[1]
     mp.DeleteTimelines = lambda ts: [p.tls.remove(t) for t in ts]
@@ -1179,8 +1180,9 @@ def _selects_project(monkey):
         mp.infos = getattr(mp, "infos", []) + infos; row = p.tl.tracks["video"][0]
         for i in infos:
             if not isinstance(i, dict): i = {"mediaPoolItem": i, "startFrame": 0, "endFrame": 250}     # a whole clip
-            a = row[-1].e if row else 86400
+            a = i.get("recordFrame", row[-1].e if row else 86400)
             row.append(FakeItem("x", a, a + i["endFrame"] - i["startFrame"], i["mediaPoolItem"]))
+            row[-1].GetLeftOffset = lambda x=i["startFrame"]: x
         return row[-len(infos):]
     mp.AppendToTimeline = append
     calls = []
@@ -1259,7 +1261,7 @@ def test_selects_from_bin_to_new_timeline():
         assert p.tl.GetName() == "Back_A_ROLL_RAW" and [c["group"] for c in st["clips"]] == ["B_ROLL", "A_ROLL", "A_ROLL"]
         s.start("project", layout="one", groups=["B_ROLL"]); _run_selects(s); assert s.state()["raw"] == [{"name": "Back_RAW", "clips": 1}] and len(s.state()["clips"]) == 1
         s.start("project"); _run_selects(s); assert len(p.tls[-1].tracks["video"][0]) == 1 and s.state()["raw"]     # no new timelines unless asked
-        assert s.build("speech", "each")["timelines"] == ["Back_A_ROLL_SELECTS_V4"]
+        assert s.build("speech", "source", True)["timelines"] == ["Back_A_ROLL_SELECTS_V4"]
         r = s.build("all"); assert r["timelines"] == ["Back_A_ROLL_SELECTS_V5", "Back_B_ROLL_SELECTS_V3"] and p.tl.GetName() == r["timeline"]
         from amg import projects as pj, naming as nm
         pj.update(name="08-01-2027-Patella tendon rehab"); assert nm.timeline_name("RAW", "fx3") == "Patella_FX3_RAW" and s.state()["short"] == "Patella"
@@ -1272,6 +1274,26 @@ def test_selects_from_bin_to_new_timeline():
         s.tune("only steady close-ups", {}); _run_selects(s); o = s.load()["options"]
         assert (o["camera"], o["steady"], o["mode"]) == ("static", 90, "auto") and "close-ups" in s.JOB["note"]
         one = [{"name": n, "group": "x"} for n in ("C1.mp4", "DJI_2.mp4")]; s._group(one); assert [c["group"] for c in one] == ["C", "DJI"]
+        # onto a timeline the user made: at the end, nothing moved, no repeats, a marker before the batch
+        mine = mp.CreateEmptyTimeline("My cut"); mine.tracks["video"][0].append(FakeItem("own.mov", 86400, 86500)); have = list(mine.tracks["video"][0])
+        tg = s.targets(); assert "My cut" in [t["name"] for t in tg["timelines"]] and tg["new"]["broll"] == "Patella_B_ROLL_SELECTS" and set(tg["last"]) == {"speech", "broll"}
+        to = {"speech": mine.GetUniqueId()}; n = len(p.tls); r = s.build("speech", "none", into=to); row = mine.tracks["video"][0]
+        assert r["timeline"] == "My cut" and len(p.tls) == n and row[:1] == have and row[1].s == 86500 and len(row) == 1 + r["clips"] and all(x.e == y.s for x, y in zip(row, row[1:]))
+        assert [(m[0], m[1], m[2][:6]) for m in mine.marks if m[1] == "Blue"] == [(100, "Blue", "A_ROLL")] and s.targets()["last"]["speech"] == mine.GetUniqueId()
+        again = s.build("speech", "none", into=to); assert again["clips"] == 0 and again["skipped"] == r["clips"] and len(row) == 1 + r["clips"]
+        # groups: by shooting day and by topic, as sections or as timelines of their own
+        with s._lock:
+            d = s.load(); cl = [c for c in d["clips"] if c["kind"] == "speech"]; cl[0].update(shot="2026-12-02T10:00:00"); cl[1].update(shot="2026-12-04T01:30:00")
+            next(c for c in d["clips"] if c["kind"] == "broll").update(shot="2026-12-02T11:00:00"); d["days"] = s._number_days({"2026-12-03": 1}, d["clips"]); s.save(d)
+        assert d["days"] == {"2026-12-03": 1, "2026-12-02": 2}      # 1:30 at night is still the day before; numbers never change
+        r = s.build("speech", "day", True); assert r["timelines"] == ["Patella_DAY02_A_ROLL_SELECTS", "Patella_DAY01_A_ROLL_SELECTS"]
+        r = s.build("speech", "day"); assert r["sections"] == ["DAY02", "DAY01"] and [m[2] for m in p.tl.marks if m[1] == "Blue"] == ["DAY02 02.12.2026", "DAY01 03.12.2026"]
+        L = [x["id"] for x in s.load()["lines"]]
+        monkey(engines, "ask", lambda q, *a: json.dumps({"topics": [{"name": "Knee exercises", "lines": L[:6]}, {"name": "Pain", "lines": L[6:]}]}))
+        s.find_topics({}); _run_selects(s); st = s.state(); assert st["topics"] == ["Knee exercises", "Pain"] and st["options"]["group"] == "topic"
+        assert s.build("speech", "", True)["timelines"] == ["Patella_KNEE_EXERCISES_SELECTS", "Patella_PAIN_SELECTS"]
+        assert s.build("broll", "", True)["timelines"][0] in ("Patella_KNEE_EXERCISES_B_ROLL_SELECTS", "Patella_PAIN_B_ROLL_SELECTS")
+        s.set_options({"group": "auto"}); assert s.state()["groups"]["auto"] == "none"; monkey(s, "MUCH", {**s.MUCH, "clips": 2}); assert s.state()["groups"]["auto"] == "day"
         c = next(c for c in s.load()["clips"] if c["kind"] == "speech")
         assert open(s.thumb(c["id"], 1), "rb").read(2) == b"\xff\xd8" and os.path.getsize(s.preview(c["id"], 1, 3)) > 1000
         try: s.thumb(99, 1); assert False
