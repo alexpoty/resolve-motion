@@ -724,6 +724,7 @@ def use_in_selects() -> dict:
         s["topics"] = list(dict.fromkeys(ln["topic"] for ln in front))
         spoken = [x for x in m["scenes"] if x["state"] not in ("silent", "question")]
         s["ai"] = {"summary": f"Follows the script: {sum(x['state'] == 'found' for x in spoken)} of {len(spoken)} scenes found.", "at": time.strftime("%H:%M")}
+        s["options"]["above"] = False         # a cut in script order, not selects over the footage in shooting order (Selects 2.0)
         if len(s["topics"]) > 1:
             s["options"]["group"] = "topic"       # a section for every video
         selects.save(s)
