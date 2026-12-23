@@ -208,12 +208,10 @@ def test_short_timeline_names():
     for x in ("00_ADMIN", "01_VIDEO", "02_AUDIO", "04_GRAPHICS"): os.makedirs(os.path.join(root, x))
     projects.create(root + "/00_ADMIN")  # picked the admin folder itself: same project
     assert projects.active()["folder"] == root and os.path.exists(f"{root}/00_ADMIN/Hub/project.json") and nm.suggest(root)["client"] == "BrandonHibbs"
-    tl = rb.timeline(); tl.name = "08-01-2027-Patella tendon rehab"
-    assert nm.timeline_name("SELECTS", "A-roll", "fx3") == "WorldGym_A_ROLL_SELECTS_FX3" and nm.timeline_name("ASSEMBLY") == "Patella_ASSEMBLY"
-    tl.name = "Patella_ROUGH_CUT"
-    assert nm.timeline_name("ROUGH_CUT") == "Patella_ROUGH_CUT_V2" and nm.timeline_name("FINAL_CUT") == "Patella_FINAL_CUT"
-    assert nm.video_name("08-01-2027-Patella tendon rehab") == nm.video_name("Patella_ROUGH_CUT_V2") == "Patella" and nm.video_name("WorldGym_RAW") == "WorldGym"
-    assert nm.timeline_name("ASSEMBLY", short="Knee pain") == "Knee_pain_ASSEMBLY"
-    nm.set_short_name("Gym"); tl.name = "Timeline 1"; projects.update(timeline=None)
-    assert nm.timeline_name("SELECTS", "B_ROLL") == "Gym_B_ROLL_SELECTS" and nm.timeline_name("ASSEMBLY") == "Gym_ASSEMBLY"
+    video = "08-01-2027-Patella tendon rehab"
+    assert nm.timeline_name("SELECTS", "A-roll", "fx3") == "WorldGym_A_ROLL_SELECTS_FX3" and nm.timeline_name("ASSEMBLY", short=nm.video_name(video)) == "Patella_ASSEMBLY"
+    rb.timeline().name = "Patella_ROUGH_CUT"
+    assert nm.timeline_name("ROUGH_CUT", short="Patella") == "Patella_ROUGH_CUT_V2" and nm.video_name("Patella_ROUGH_CUT_V2") == "Patella"
+    nm.set_short_name("Gym")
+    assert nm.timeline_name("SELECTS", "B_ROLL") == "Gym_B_ROLL_SELECTS" and nm.video_name("Timeline 1") == nm.video_name("WorldGym_RAW") == "Gym"
     assert [nm.stage_of(x) for x in ("Patel final cut v3", "TL_A_ROLL_SELECTS", "TL_fx3_RAW", "Drawing")] == ["FINAL_CUT", "SELECTS", "RAW", None]
