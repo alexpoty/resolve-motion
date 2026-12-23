@@ -160,7 +160,7 @@ def collect(source: str, folder: str = "", groups: list | None = None) -> list:
             if not e:
                 continue
             try:
-                a = float(it.GetLeftOffset() or 0) / fps
+                a = float(it.GetLeftOffset() or 0) / (e["fps"] or fps)      # counted in frames of the file, not of the timeline
             except Exception:
                 a = 0.0
             e = seen.setdefault(e["uid"] or e["path"], {**e, "ranges": [], "group": ""})
@@ -206,8 +206,11 @@ def collect(source: str, folder: str = "", groups: list | None = None) -> list:
 
 
 # ------------------------------------------------------------------ analysis
-def _inside(clip: dict, a: float, b: float) -> bool:
-    return not clip.get("ranges") or any(x - 0.05 <= (a + b) / 2 <= y + 0.05 for x, y in clip["ranges"])
+def _range(clip: dict, a: float, b: float) -> int | None:
+    """Which used part of the clip a word lies in whole, None = in none. A clip without parts is used whole."""
+    if not clip.get("ranges"):
+        return 0
+    return next((i for i, (x, y) in enumerate(clip["ranges"]) if x - 0.05 <= a and b <= y + 0.05), None)
 
 
 def _loudness(media: str) -> dict:
@@ -266,9 +269,16 @@ def _speech_lines(clips: list) -> list:
     """Script lines with scored takes, from the clips that hold speech."""
     said = []
     for c in clips:
-        ws = [w for w in c["_words"] if _inside(c, w["start"], w["end"])]
-        c["_all"] = ws
-        said.append(tk.phrases(ws, c["id"]))
+        parts: dict = {}
+        for w in c["_words"]:
+            k = _range(c, w["start"], w["end"])
+            if k is not None:
+                parts.setdefault(k, []).append(w)
+        c["_all"] = [w for k in sorted(parts) for w in parts[k]]
+        row = [{**p, "part": k} for k in sorted(parts) for p in tk.phrases(parts[k], c["id"])]
+        for n, p in enumerate(row):
+            p["n"] = n
+        said.append(row)
     byid = {c["id"]: c for c in clips}
     groups = tk.group(said)
     measured = [[tk.measure(t, g["ref"]) for t in g["takes"]] for g in groups]
@@ -300,6 +310,9 @@ def _speech_lines(clips: list) -> list:
             prev = max((w["end"] for w in c["_all"] if w["end"] <= a + 0.01), default=0.0)
             nxt = min((w["start"] for w in c["_all"] if w["start"] >= b - 0.01), default=c["duration"])
             s, e = snap(snd["db"], a, b, prev, nxt)
+            if c.get("ranges"):       # never past the cut the user made on the timeline
+                x, y = c["ranges"][t[0]["part"]]
+                s, e = max(s, x), min(e, y)
             rows.append({"id": k, "clip": c["id"], "start": s, "end": min(e, c["duration"]),
                          "text": " ".join(tk.text(w) for p in t for w in p["words"])})
             k += 1
@@ -387,6 +400,7 @@ def analyze(source: str, folder: str = "", layout: str = "none", groups: list | 
         d.update(clips=[{k: v for k, v in c.items() if not k.startswith("_")} for c in clips], lines=lines, off=[], ai=None,
                  source={"kind": source, "folder": folder}, resolve=where, raw=raw or d["raw"])
         save(d)
+    _rated.clear()       # a file may have been replaced under the same name
 
 
 def busy() -> bool:
@@ -887,7 +901,8 @@ def build(what: str, layout: str = "one") -> dict:
         for i, a, b, _ in sets[g]:
             f = clips[i]["fps"]
             first = int(math.floor(a * f))
-            infos.append({"mediaPoolItem": items[i], "startFrame": first, "endFrame": max(first, min(int(math.ceil(b * f)), int(clips[i]["duration"] * f)) - 1)})
+            # endFrame is the first frame that is NOT used
+            infos.append({"mediaPoolItem": items[i], "startFrame": first, "endFrame": max(first + 1, min(int(math.ceil(b * f)), int(round(clips[i]["duration"] * f))))})
         kind = "A_ROLL" if what == "speech" else "B_ROLL"
         name = _name(p, kind, "SELECTS", "" if re.sub(r"[\s-]+", "_", g).upper().endswith(kind) else g)
         tl = _timeline(p, name, home, setup, infos)
