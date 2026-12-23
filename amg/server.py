@@ -26,6 +26,7 @@ from . import cuts
 from . import footage
 from . import subtitle_styles as subst
 from . import drafts
+from . import effects as fxs
 from . import fusion as fx
 from . import images as im
 from . import projects
@@ -430,8 +431,8 @@ def _render_file(template: str, props: dict, t0: float, t1: float, brand: str | 
     kit = _kit(brand)
     w, h = rb.resolution()
     out = os.path.join(rb.project_paths()["renders"], f"{template}_{int(time.time() * 1000)}.mov")
-    if template == "Cut":
-        props = cuts.prepare(props, t0, t1, final=True)
+    if template in ("Cut", "Shot"):
+        props = (cuts if template == "Cut" else fxs).prepare(props, t0, t1, final=True)
     src = props.get("srcPath")
     if src and os.path.exists(src):  # the shared image cache may have been cleaned since the draft was made
         props = {**props, "src": rr.stage_asset(src)}
@@ -509,7 +510,7 @@ def render_draft(d: dict) -> dict:
 
 def covers_frame(d: dict) -> bool:
     """Graphics that fill the whole picture: they belong under subtitles and other text."""
-    return d["template"] in ("Cut", "TitleCard") or d["template"] == "Scene" and d["props"].get("covers") == "full"
+    return d["template"] in ("Cut", "Shot", "TitleCard") or d["template"] == "Scene" and d["props"].get("covers") == "full"
 
 
 def _lift_over(track: int, t0: float, t1: float, but: str) -> int:
@@ -727,7 +728,7 @@ def _subtitle_place(y: float | None, t0: float, t1: float) -> tuple:
     band = (y - 0.05, y + 0.05)
     hide = []
     for d in drafts.on_screen():
-        if d["t1"] <= t0 or d["t0"] >= t1 or d["template"] in ("Cut", "Transition", "Subtitles", "Styled"):
+        if d["t1"] <= t0 or d["t0"] >= t1 or d["template"] in ("Cut", "Shot", "Transition", "Subtitles", "Styled") or d["props"].get("effect"):
             continue
         if d["template"] == "Scene":
             lo, hi = d["props"].get("zone") or (0.0, 1.0)
@@ -835,7 +836,7 @@ def _remotion_overlay(template: str, props: dict, t0: float, t1: float, track: i
     """Make a graphic. In preview mode (panel setting, default on) it becomes a DRAFT with a still
     preview that the user approves in the panel; otherwise it is rendered and placed right away."""
     eng = _pick_engine(template, renderer or getattr(_RENDERER, "value", "auto"))
-    if props.get("y") is None and template not in ("Cut", "Scene"):
+    if props.get("y") is None and template not in ("Cut", "Scene", "Shot"):
         props = _auto_place(template, props, t0, t1)
     if eng == "hyperframes":
         props = _with_look(props)
@@ -928,7 +929,7 @@ CRAFT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "craft")
 @_safe
 def craft_guide(topic: str = "index") -> dict:
     """The studio's motion design handbook. Read "motion" before animating, "scenes" before eg_scene (it has the
-    full toolkit reference and worked examples), "backgrounds", "3d", "transitions", "subtitles", "review"."""
+    full toolkit reference and worked examples), "backgrounds", "3d", "transitions", "effects", "subtitles", "review"."""
     names = sorted(f[:-3] for f in os.listdir(CRAFT_DIR) if f.endswith(".md"))
     if topic not in names:
         return {"topics": names}
@@ -1078,6 +1079,67 @@ def eg_cut(at_sec: float, style: str = "whip", duration: float | None = None, di
     cuts.clean_plates()
     res = _remotion_overlay("Cut", props, t0, t0 + 2 * half / f, track, brand, "hyperframes")
     return {**res, "cut_sec": round(cut, 3), **({"note_cut": note} if note else {})}
+
+
+@mcp.tool()
+@_safe
+def eg_effect(start_sec: float, effects: list[dict], end_sec: float | None = None, why: str = "",
+              track: int | None = None) -> dict:
+    """An effect on the footage or over it. Read craft_guide("effects") first. effects: one, or a few that hit
+    together: [{"kind": "push", "at": 0, "dur": 0.9, "strength": 1, "x": 0.5, "y": 0.4}, {"kind": "rgb"}]; at counts from
+    start_sec. On the picture itself (made of the video's own frames, up to 4 s): push (fast zoom with motion blur), shake,
+    rgb, glitch, focus (out of focus and back), wave, bw, leak (warm light), trail, smear (long shutter), freeze. Over the picture, any length:
+    flash, burst, ring, lines, dust, grain, vignette, bars; for the film ones give end_sec.
+    For a graphic use add_effects. Only where the moment asks for it; say why in one sentence."""
+    fx = fxs.clean(effects, "footage")
+    if not fx:
+        raise rb.ResolveError("Give at least one effect")
+    f = rb.fps()
+    need = fxs.length(fx)
+    if end_sec is None and need is None:
+        raise rb.ResolveError("This effect lasts as long as you say: give end_sec")
+    d = end_sec - start_sec if end_sec is not None else need + (0.1 if fxs.needs_picture(fx) else 0.05)
+    t0 = max(0.0, round(start_sec * f) / f)
+    t1 = t0 + max(4, round(d * f)) / f
+    fx = fxs.clean(fx, "footage", t1 - t0)
+    if not fxs.needs_picture(fx):
+        return _remotion_overlay("Scene", {"html": "", "css": "", "js": "", "covers": "overlay", "effect": True, "fx": fx,
+                                           "title": " + ".join(e["kind"] for e in fx).capitalize(), "why": why},
+                                 t0, t1, track, None, "hyperframes")
+    if t1 - t0 > fxs.MAX_FOOTAGE + 0.01:
+        raise rb.ResolveError(f"An effect on the footage lasts up to {fxs.MAX_FOOTAGE:.0f} s; use a shorter moment")
+    other = next((x for x in drafts.on_screen() if x["template"] in ("Cut", "Shot") and x["t0"] < t1 - 0.01 and x["t1"] > t0 + 0.01), None)
+    if other:
+        raise rb.ResolveError(f"There is already a {'transition' if other['template'] == 'Cut' else 'footage effect'} at "
+                              f"{other['t0']:.2f}-{other['t1']:.2f} s ({other['id']}). Change that one: add_effects")
+    footage.fresh_proxy()
+    cuts.clean_plates()
+    return _remotion_overlay("Shot", {"fx": fx, "why": why}, t0, t1, track, None, "hyperframes")
+
+
+@mcp.tool()
+@_safe
+def add_effects(draft_id: str, effects: list[dict] | None = None, motion_blur: float | None = None) -> dict:
+    """Effects on a graphic you made (scene, template, subtitles, transition, footage effect). effects replaces its list;
+    [] takes them away: [{"kind": "shine", "target": ".t", "at": 0.9}, {"kind": "shake", "at": 1.2, "strength": 0.6}].
+    Seconds count from the start of the graphic. target: a CSS selector inside it (none = the whole graphic).
+    Kinds: shake, punch, rgb, glitch, focus, wave, bw, glow, shine, flash, leak, burst, ring, lines, dust, grain, vignette.
+    motion_blur: 0 off, 1 like a film camera (default, always on), 2 strong. Read craft_guide("effects")."""
+    d = drafts.get(draft_id)
+    if not d:
+        raise rb.ResolveError("No such graphic")
+    if d["engine"] != "hyperframes":
+        raise rb.ResolveError("Effects work on HyperFrames graphics")
+    props = {}
+    if effects is not None:
+        props["fx"] = fxs.clean(effects, "footage" if d["template"] == "Shot" else "graphic", d["t1"] - d["t0"])
+        if d["template"] == "Shot" and not props["fx"]:
+            raise rb.ResolveError("A footage effect without effects is empty: use delete_draft")
+    if motion_blur is not None:
+        props["blur"] = max(0.0, min(2.0, float(motion_blur)))
+    r = drafts.update(draft_id, props, kit_for=_kit)
+    return {"draft": r["id"], "effects": r["props"].get("fx", []), "motion_blur": r["props"].get("blur", 1), "preview": r.get("preview"),
+            "preview_error": r.get("preview_error")}
 
 
 @mcp.tool()

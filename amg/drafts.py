@@ -102,6 +102,9 @@ def _drawn(d: dict) -> dict:
     if d["template"] == "Cut":
         from . import cuts
         return cuts.prepare(d["props"], d["t0"], d["t1"])
+    if d["template"] == "Shot":
+        from . import effects
+        return effects.prepare(d["props"], d["t0"], d["t1"])
     return d["props"]
 
 
@@ -157,7 +160,7 @@ def review(d: dict, kit: dict) -> dict:
     dur = d["t1"] - d["t0"]
     times = [min(0.12, dur * .1), min(0.35, dur * .25), min(0.9, dur * .45), dur * .6, dur * .85, dur - 0.08]
     last = dur - 1 / (d.get("fps") or 30)
-    flow = [0.0, *[round(0.3 * k, 2) for k in range(1, 40) if 0.3 * k < last - 0.1], last] if d["template"] == "Scene" else []
+    flow = [0.0, *[round(0.3 * k, 2) for k in range(1, 40) if 0.3 * k < last - 0.1], last] if d["template"] == "Scene" and not d["props"].get("effect") else []
     every = sorted(set(times + flow))
     shots = dict(zip(every, hfr.render_stills(d["template"], _drawn(d), kit, d["size"][0], d["size"][1], dur, every)))
     frames = [shots[t] for t in times]
@@ -173,10 +176,10 @@ def review(d: dict, kit: dict) -> dict:
     # a scrim or a shadow is not an object: only solid parts count
     a = frames[3].getchannel("A").resize((w, h)).point(lambda v: 255 if v > 190 else 0)
     part = lambda box: sum(1 for v in a.crop(box).tobytes() if v) / max(1, (box[2] - box[0]) * (box[3] - box[1]))  # noqa: E731
-    full = d["template"] in ("Cut", "TitleCard", "Transition") or d["props"].get("covers") == "full"
-    if part((0, 0, w, h)) < 0.002:
+    full = d["template"] in ("Cut", "Shot", "TitleCard", "Transition") or d["props"].get("covers") == "full"
+    if part((0, 0, w, h)) < 0.002 and not d["props"].get("effect"):
         found.append("Nothing is visible in the middle of the graphic")
-    if not full:
+    if not full and not d["props"].get("effect"):
         fb, ft = layout.face_zone(paths, d["t0"], d["t1"])
         if part((int(w * .28), int(h * (1 - ft)), int(w * .72), int(h * (1 - fb)))) > 0.04:
             found.append(f"It covers the face zone (y {fb:.2f}-{ft:.2f})")
@@ -205,6 +208,9 @@ def make_preview(d: dict, kit: dict) -> str:
     w, h = d["size"]
     dur = d["t1"] - d["t0"]
     at = dur / 2 if d["template"] in ("Cut", "Transition") else _still_time(dur)
+    if d["template"] == "Shot" or d["props"].get("effect"):
+        from . import effects
+        at = effects.peak(d["props"], dur)
     prev = rb.project_paths()["previews"]
     raw = os.path.join(prev, f"draft_{d['id']}_fg.png")
     if d["engine"] == "hyperframes":
@@ -261,7 +267,7 @@ def set_look(look: str, reel: dict | None = None) -> int:
     with _lock:
         items = load()
         for d in items:
-            if d["template"] in hfr.TEMPLATES and d["template"] != "Cut":  # a transition has no text style
+            if d["template"] in hfr.TEMPLATES and d["template"] not in ("Cut", "Shot"):  # they have no text style
                 d["engine"] = "hyperframes"
                 d["props"]["look"] = look
                 if reel is not None:
@@ -352,16 +358,16 @@ def render_all(render_fn, progress=None) -> list:
 def live_dir(d: dict, kit: dict) -> str:
     """Build (or reuse) the HyperFrames page of a draft for live playback in the panel."""
     from . import hyperframes_render as hfr
-    files = ["templates.js", "motion.js", hfr.SCRIPTS.get(d["template"], "templates.js")]
+    files = ["templates.js", "motion.js", "fx.js", hfr.SCRIPTS.get(d["template"], "templates.js")]
     ver = [os.path.getmtime(f) for f in (os.path.join(hfr.HF_DIR, x) for x in files) if os.path.exists(f)]
     extra = None
-    if d["template"] == "Cut":  # follows the block when it is dragged, and a refreshed video
+    if d["template"] in ("Cut", "Shot"):  # follows the block when it is dragged, and a refreshed video
         from . import footage
         extra = [d["t0"], (footage.current_proxy() or {}).get("path")]
     key = hashlib.sha1(json.dumps([d["template"], d["props"], d["t1"] - d["t0"], d["size"], kit, ver, extra],
                                   sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:10]
     dest = os.path.join(rb.project_paths()["previews"], "live", f"{d['id']}_{key}")
     if not os.path.exists(os.path.join(dest, "index.html")):
-        props = {**_drawn(d), "lite": True} if d["template"] == "Cut" else d["props"]
+        props = {**_drawn(d), "lite": True}  # the live player: no shutter, fewer samples
         hfr.build_project(d["template"], props, kit, d["size"][0], d["size"][1], d["t1"] - d["t0"], dest)
     return dest

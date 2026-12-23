@@ -70,11 +70,10 @@ def split_at(frames: list, m: int) -> int:
     return best if near[best] > 4 and near[best] > 3 * calm[len(calm) // 2] else m
 
 
-def prepare(props: dict, t0: float, t1: float, final: bool = False) -> dict:
-    """Props with the frame lists a (before the cut) and b (after it)."""
+def plates(t0: float, t1: float, final: bool = False) -> list:
+    """The video's own frames between t0 and t1: from the preview copy, or (final) rendered by Resolve."""
     fps = rb.fps() or 30.0
     n = max(4, int(round((t1 - t0) * fps)))
-    k = cut_at(props, t0, t1)
     base = os.path.join(rb.project_paths()["previews"], "plates")
     if final:
         dest = os.path.join(base, "final")
@@ -82,7 +81,7 @@ def prepare(props: dict, t0: float, t1: float, final: bool = False) -> dict:
         from . import server as srv
         with srv.graphics_hidden() as hidden:
             if not hidden:
-                raise rb.ResolveError("Motion's graphics could not be hidden for a moment, so they would be baked into the transition")
+                raise rb.ResolveError("Motion's graphics could not be hidden for a moment, so they would be baked into the picture")
             for from_zero in (False, True):  # Resolve versions differ in how they count MarkIn
                 video = rb.render_range(t0, t0 + n / fps, dest, from_zero=from_zero)
                 frames = extract(video, 0.0, n, fps, os.path.join(dest, f"f{int(from_zero)}"))
@@ -90,19 +89,26 @@ def prepare(props: dict, t0: float, t1: float, final: bool = False) -> dict:
                 if len(frames) >= n - 1 and _same_moment(frames, t0, fps):
                     break
             else:
-                raise rb.ResolveError("Resolve rendered another piece of the timeline for this transition. "
+                raise rb.ResolveError("Resolve rendered another piece of the timeline for this moment. "
                                       "Press Refresh video in Preview and try again")
     else:
         p = footage.current_proxy()
         if not p:
-            raise rb.ResolveError("The transition needs the timeline video: press Refresh video in Preview")
+            raise rb.ResolveError("This needs the timeline video: press Refresh video in Preview")
         key = hashlib.sha1(f"{p['path']}|{os.path.getmtime(p['path'])}|{t0:.3f}|{n}".encode()).hexdigest()[:12]
         dest = os.path.join(base, key)
         frames = sorted(glob.glob(os.path.join(dest, "*.png")))
         if len(frames) < 4:
             frames = extract(p["path"], t0, n, fps, dest)
     if len(frames) < 4:
-        raise rb.ResolveError("Could not read the frames around this cut")
+        raise rb.ResolveError("Could not read the video's frames at this moment")
+    return frames
+
+
+def prepare(props: dict, t0: float, t1: float, final: bool = False) -> dict:
+    """Props with the frame lists a (before the cut) and b (after it)."""
+    k = cut_at(props, t0, t1)
+    frames = plates(t0, t1, final)
     m = max(1, min(len(frames) - 1, int(round(len(frames) * k))))
     m = split_at(frames, m)
     return {**props, "a": frames[:m], "b": frames[m:], "cutAt": round(m / len(frames), 4)}

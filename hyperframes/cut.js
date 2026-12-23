@@ -64,6 +64,7 @@
   const hf = window.__hf = window.__hf || {}; hf.buildReady = hf.buildReady || {};  // the first frame waits for the pictures
   hf.buildReady.cut = Promise.all([...A, ...B].map((i) => i.decode().catch(() => {}))).then(() => {
     paint(0); tl.fromTo(c, { p: 0 }, { p: 1, duration: D, ease: "none", onUpdate: () => paint(c.p) }, 0);
+    if ((P.fx || []).length) window.MotionFX({ P, stage, tl, W, H, D, s: M.s, accent: C.accent, full: true }).apply(P.fx);
     window.__timelines = window.__timelines || {}; window.__timelines.main = tl; tl.seek(0, false);
   });
 })();

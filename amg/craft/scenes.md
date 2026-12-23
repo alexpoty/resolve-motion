@@ -7,6 +7,7 @@ Toolkit M
 - M.ground({...}) returns {base, ink, accentText}; M.scrim("bottom"|"top"|"left"|"right", 0.6). See craft_guide("backgrounds").
 - M.reveal(el, how, at, {each, dur, from}): mask, tilt, blur, ink, chars, wipe, track, whip, drop. Returns when it has landed. M.leave(el, how): blur, wipe, whip, up, shrink, cut; it ends with the last frame by itself. A full scene leaves as a whole without it; M.exit("cut") for a hard end.
 - M.travel(el, {x:[from,to], y, scale, rotate}, at, dur, ease, {fade}): movement with real motion blur. M.count(el, from, to, at, dur, format). M.draw(path, at, dur, ease): a stroke draws itself. M.fit(el, maxWidth, maxPx): largest size that fits.
+- M.fx(kind, {at, dur, strength, target, x, y, color}): shake, punch, shine, glow, burst, ring, rgb, glitch, focus, wave, flash, grain... on the moment something lands. See craft_guide("effects").
 - M.ease.arrive settle soft move swing leave. M.rand(a, b): repeatable random. M.mix(a, b, t), M.alpha(c, a), M.contrast(a, b). M.three(...): craft_guide("3d").
 - gsap and tl are there for everything else (tl.fromTo is safest). DrawSVGPlugin and MorphSVGPlugin load when your js names them (morph one icon into another).
 

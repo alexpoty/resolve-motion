@@ -332,6 +332,7 @@
   };
 
   (B[P.template] || B.Caption)();
+  if ((P.fx || []).length) window.MotionFX({ P, stage: root, tl, W, H, D, s, accent: ACC, full: P.template === "TitleCard" }).apply(P.fx);
   window.__timelines["main"] = tl;
   tl.seek(0);
 })();
