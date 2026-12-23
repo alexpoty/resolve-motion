@@ -212,6 +212,8 @@ def test_short_timeline_names():
     assert nm.timeline_name("SELECTS", "A-roll", "fx3") == "WorldGym_A_ROLL_SELECTS_FX3" and nm.timeline_name("ASSEMBLY") == "Patella_ASSEMBLY"
     tl.name = "Patella_ROUGH_CUT"
     assert nm.timeline_name("ROUGH_CUT") == "Patella_ROUGH_CUT_V2" and nm.timeline_name("FINAL_CUT") == "Patella_FINAL_CUT"
+    assert nm.video_name("08-01-2027-Patella tendon rehab") == nm.video_name("Patella_ROUGH_CUT_V2") == "Patella" and nm.video_name("WorldGym_RAW") == "WorldGym"
+    assert nm.timeline_name("ASSEMBLY", short="Knee pain") == "Knee_pain_ASSEMBLY"
     nm.set_short_name("Gym"); tl.name = "Timeline 1"; projects.update(timeline=None)
     assert nm.timeline_name("SELECTS", "B_ROLL") == "Gym_B_ROLL_SELECTS" and nm.timeline_name("ASSEMBLY") == "Gym_ASSEMBLY"
     assert [nm.stage_of(x) for x in ("Patel final cut v3", "TL_A_ROLL_SELECTS", "TL_fx3_RAW", "Drawing")] == ["FINAL_CUT", "SELECTS", "RAW", None]

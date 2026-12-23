@@ -57,12 +57,15 @@ def _plain_name(name: str) -> bool:
     return not re.fullmatch(r"(?i)\s*timeline[ _]?\d*\s*", name) and shorten(name) != "Project"
 
 
-def video_name() -> str:
+def video_name(timeline: str | None = None) -> str:
     """Short name of the video being cut: from the open timeline ("08-01-2027-Patella tendon rehab" or
-    "Patella_ASSEMBLY" -> Patella), else the linked one, else the project's short name."""
-    tl = rb.project().GetCurrentTimeline()
-    linked = ((projects.active() or {}).get("timeline") or {}).get("name")
-    for name in (tl.GetName() if tl else None, linked):
+    "Patella_ASSEMBLY" -> Patella), else the linked one, else the project's short name.
+    timeline: look at this name only."""
+    names = [timeline]
+    if timeline is None:
+        tl = rb.project().GetCurrentTimeline()
+        names = [tl.GetName() if tl else None, ((projects.active() or {}).get("timeline") or {}).get("name")]
+    for name in names:
         if not name or not _plain_name(name):
             continue
         stage = stage_of(name)
@@ -108,12 +111,13 @@ def timeline_names() -> list:
     return [t.GetName() for t in tls if t]
 
 
-def timeline_name(stage: str, part: str = "", extra: str = "") -> str:
-    """A free name for a new timeline."""
+def timeline_name(stage: str, part: str = "", extra: str = "", short: str = "") -> str:
+    """A free name for a new timeline. short: used instead of the project's or the video's name."""
     if stage not in STAGES:
         raise ValueError(f"stage must be one of {', '.join(STAGES)}")
     part, extra = (re.sub(r"[^\w]+", "_", x or "").strip("_").upper() for x in (part, extra))
-    base = "_".join(x for x in (video_name() if stage in VIDEO_STAGES else short_name(), part, stage, extra) if x)
+    first = re.sub(r"[^\w]+", "_", short).strip("_")[:40] or (video_name() if stage in VIDEO_STAGES else short_name())
+    base = "_".join(x for x in (first, part, stage, extra) if x)
     taken, name, n = {x.casefold() for x in timeline_names()}, base, 2
     while name.casefold() in taken:
         name, n = f"{base}_V{n}", n + 1
