@@ -495,6 +495,13 @@ def missing_bins(template: dict, plain) -> int:
     return n
 
 
+def move_clips(clips: list, folder) -> list:
+    """Move clips to another bin; timelines keep using them. Returns those that really arrived."""
+    project().GetMediaPool().MoveClips(clips, folder)
+    there = {uid(c) for c in folder.GetClipList() or []}
+    return [c for c in clips if uid(c) in there]
+
+
 def import_media(paths: list, folder=None) -> list:
     """Import files into a bin (default: the timeline's), leaving the bin the user has open as it was."""
     mp = project().GetMediaPool()
