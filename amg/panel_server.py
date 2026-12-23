@@ -755,7 +755,7 @@ class Handler(BaseHTTPRequestHandler):
     def _selects(self, what, data):
         """Selects: all local except "meaning", which asks Claude once."""
         try:
-            if what in ("find", "meaning", "tune", "build") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
+            if what in ("find", "meaning", "tune", "build", "stage") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
                 return self._json({"error": "Motion is still working. Wait for it to finish."}, 409)
             if what not in ("stop", "options") and selects.busy():
                 return self._json({"error": "Selects is still working. Wait for it to finish or stop it."}, 409)
@@ -775,6 +775,10 @@ class Handler(BaseHTTPRequestHandler):
                     selects.set_line(int(data["id"]), data.get("on"), data.get("take"))
             elif what == "piece":
                 selects.set_piece(int(data["clip"]), float(data["start"]), float(data["end"]), bool(data["on"]))
+            elif what == "name":
+                naming.set_short_name(str(data["short"]))
+            elif what == "stage":
+                return self._json(selects.next_stage(data.get("stage", ""), str(data.get("short") or "")))
             elif what == "local":
                 selects.choose_locally()
             elif what in ("meaning", "tune"):

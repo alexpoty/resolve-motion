@@ -170,7 +170,7 @@
   #dropzone { position:fixed; inset:12px; background:rgba(20,20,20,.92); border:2px dashed var(--text); border-radius:22px; display:none; place-content:center; font-size:26px; font-weight:600; letter-spacing:-.02em; z-index:9; text-align:center; } #dropzone.on { display:grid; }
 
   @media (max-width:1180px) { #tabs button:not(.on) span { display:none; } #side { width:300px; } .composer { width:260px; } }
-  @media (max-width:800px) { .work { flex-direction:column; padding:0 12px 10px; } #side { width:auto; flex:none; height:42%; } .center { min-height:220px; } header { padding:0 8px; } .brandchip, #phint, #path i { display:none; } #aichip { font-size:0; gap:0; padding:0 4px; } #prender, #path { padding:0 12px; } #path { min-width:0; flex:0 1 auto; overflow:hidden; } #home { flex:0 1 auto; } .hero > .in { flex-direction:column; align-items:flex-start; } .hero, .plist { margin-left:12px; margin-right:12px; } .plist { padding-left:0; padding-right:0; } .composer { width:auto; flex:1; } .dock { width:100%; } }
+  @media (max-width:800px) { .work { flex-direction:column; padding:0 12px 10px; } #side { width:auto; flex:none; height:42%; } .center { min-height:220px; } header { padding:0 8px; } .brandchip, #phint, #path i { display:none; } #aichip { font-size:0; gap:0; padding:0 4px; } #prender, #path { padding:0 12px; } #path { min-width:0; flex:0 1 auto; display:block; overflow:hidden; text-overflow:ellipsis; } #home { min-width:96px; } #home { flex:0 1 auto; } .hero > .in { flex-direction:column; align-items:flex-start; } .hero, .plist { margin-left:12px; margin-right:12px; } .plist { padding-left:0; padding-right:0; } .composer { width:auto; flex:1; } .dock { width:100%; } }
   @media (prefers-reduced-motion:reduce) { .spin { animation-duration:3s; } }
 </style>
 </head>
@@ -201,7 +201,7 @@
       <label class="f" for="pf_folder">Folder</label><div class="pick"><input id="pf_folder" placeholder="The folder you prepared for this video"><button class="btn" id="pf_pick">Choose…</button></div>
       <div class="hint" style="margin-top:6px">The project is saved in this folder. Your files stay where they are.</div>
       <label class="f" for="pf_name">Name</label><input id="pf_name" placeholder="Coffee mistakes"><div class="hint" style="margin-top:6px">Keep it short: every timeline name starts with it.</div>
-      <div id="pf_clientrow"><label class="f" for="pf_client">Client</label><select id="pf_client"></select></div>
+      <div id="pf_clientrow"><label class="f" for="pf_client">Client</label><select id="pf_client"></select><div class="hint" id="pfclienthint" style="margin-top:6px"></div></div>
       <div class="hint miss" id="pferr" style="margin-top:10px"></div>
       <div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn" id="pf_cancel">Cancel</button><button class="btn primary" id="pf_ok">Create</button></div>
     </div></div>
@@ -540,7 +540,7 @@ function drawHero(all) {
 const pmsg = t => { $("#pmsg").textContent = $("#pferr").textContent = t || ""; };
 function openForm(kind, p) {
   formMode = { kind, id: p?.id }; const r = window._projects || {};
-  $("#pform").classList.add("on"); pmsg("");
+  $("#pform").classList.add("on"); pmsg(""); $("#pfclienthint").textContent = "";
   $("#pftitle").textContent = kind === "dup" ? `Duplicate “${p.name}”` : "New project";
   $("#pf_ok").textContent = kind === "dup" ? "Duplicate" : "Create";
   $("#pf_name").value = kind === "dup" ? p.name + " copy" : (r.suggested?.name || "").length > 24 ? "" : r.suggested?.name || ""; $("#pf_folder").value = "";
@@ -552,7 +552,17 @@ function openForm(kind, p) {
 const closeForm = () => $("#pform").classList.remove("on");
 $("#pnew").onclick = () => openForm("new"); $("#pf_cancel").onclick = () => { closeForm(); pmsg(""); };
 const pickDir = prompt => post("/api/pick_folder", { current: window._status?.settings?.save_dir || "", prompt });
-$("#pf_pick").onclick = async () => { const r = await pickDir("Folder for this project"); if (r.path) $("#pf_folder").value = r.path; else if (r.error) pmsg(r.error); };
+$("#pf_pick").onclick = async () => { const r = await pickDir("Folder for this project"); if (r.path) { $("#pf_folder").value = r.path; suggest(); } else if (r.error) pmsg(r.error); };
+// client and short name are read from the folder's name; what the user typed stays
+async function suggest() {
+  const path = $("#pf_folder").value.trim(); if (!path || formMode.kind === "dup") return;
+  const r = await post("/api/files_suggest", { path }).catch(() => ({})); if (r.error || $("#pf_folder").value.trim() !== path) return;
+  if (r.short && !formMode.typed) $("#pf_name").value = r.short;
+  const has = r.card && [...$("#pf_client").options].some(o => o.value === r.card || o.text === r.card);
+  $("#pf_client").value = has ? r.card : r.client ? "clean_pills" : $("#pf_client").value;
+  $("#pfclienthint").textContent = r.client && !has ? `The folder says ${r.client}. There is no card for this client yet, add it in Clients.` : "";
+}
+$("#pf_folder").onchange = suggest; $("#pf_name").oninput = () => formMode.typed = true;
 $("#pf_ok").onclick = async () => {
   const body = { name: $("#pf_name").value.trim(), folder: $("#pf_folder").value.trim() };
   if (!body.folder) return pmsg("Choose a folder for the project");
@@ -563,6 +573,7 @@ $("#pf_ok").onclick = async () => {
     pmsg("There is a project in this folder already. ");
     const b = document.createElement("button"); b.className = "btn"; b.textContent = "Open it"; b.onclick = async () => enterProject(await post("/api/project_open", { folder: r.folder })); return $("#pferr").appendChild(b);
   }
+  if (!r.error && formMode.typed && formMode.kind !== "dup" && body.name) await post("/api/files_short", { name: body.name });
   enterProject(r);
 };
 $("#popen").onclick = async () => { const r = await pickDir("Open a project folder"); if (r.path) enterProject(await post("/api/project_open", { folder: r.path })); else if (r.error) pmsg(r.error); };
