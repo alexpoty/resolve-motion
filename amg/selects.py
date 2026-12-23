@@ -83,6 +83,17 @@ def save(d: dict) -> None:
     _write(_file(), d)
 
 
+def moved(paths: dict) -> None:
+    """Files were moved by a sort ({old: new}): what was already chosen from them stays usable."""
+    with _lock:
+        d = load()
+        for c in d["clips"]:
+            for k in ("path", "media"):
+                c[k] = paths.get(c.get(k), c.get(k))
+        if d["clips"]:
+            save(d)
+
+
 def _cached(clip: dict, kind: str, make):
     """Result of a slow step for a file; made again only when the file itself changes."""
     try:

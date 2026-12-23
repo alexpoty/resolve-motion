@@ -1,6 +1,6 @@
 // Files: folder structure, sorting, and Grabber for downloaded music. Server side: amg/intake.py
 (() => {
-  let box, side, timer = 0, plan = null, kinds = {}, heard = "", places = {}, note = "", made = false;
+  let box, side, timer = 0, plan = null, kinds = {}, heard = "", places = { leave: "Don't copy, leave the file there" }, note = "", made = false;
   const css = `
     .files-page { max-width:860px; margin:0 auto; padding:24px 20px 110px; }
     .files-page h2 { font-size:32px; letter-spacing:-.03em; }
@@ -13,6 +13,7 @@
     .files-path { word-break:break-all; } .files-list { max-height:42vh; overflow:auto; }
     .files-chips { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; } .files-line { display:flex; gap:8px; align-items:center; margin:8px 0; }`;
   const files = (n, w = "file") => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const size = n => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : n > 1e6 ? Math.round(n / 1e6) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
   const row = (a, b, btn) => {
     const d = document.createElement("div"); d.className = "files-row";
     d.innerHTML = `<span>${esc(a)}</span><span class="hint">${esc(b || "")}</span>`;
@@ -44,14 +45,14 @@
   const nothing = r => `Nothing to sort. No loose files in “${r.root.split("/").pop()}” on disk, and `
     + (r.resolve ? `no loose clips in Master, 01_VIDEO or 02_AUDIO of “${r.resolve}”.` : "Resolve could not be checked: open this video's project there and press Sort files again.");
   const sorted = r => r.need_confirm ? "Resolve can't be checked right now. Press Sort again."
-    : [r.moved ? `Moved ${files(r.moved, "item")} on disk.` : "", r.clips ? `Moved ${files(r.clips, "clip")} to the bins in Resolve.` : ""].filter(Boolean).join(" ") + (r.errors.length ? " Not moved: " + r.errors.join("; ") : "");
+    : [r.moved ? `Moved ${files(r.moved, "item")} on disk.` : "", r.copied ? `Copied ${files(r.copied)} into the project.` : "", r.clips ? `Moved ${files(r.clips, "clip")} to the bins in Resolve.` : ""].filter(Boolean).join(" ") + (r.errors.length ? " Not moved: " + r.errors.join("; ") : "");
   // Where an item goes, as a list to pick another place from
   function where(m, prefix = "") {
     const sel = document.createElement("select"); sel.setAttribute("aria-label", "Where to put " + (m.group || m.name));
     const add = (v, t) => sel.add(new Option(t, v));
-    add(m.own || "", "→ " + prefix + m.folder + (m.new_folder ? ", new folder" : ""));
-    m.choices.filter(k => k !== m.kind && places[k]).forEach(k => add(k, places[k]));
-    if (m.own) add("", "Automatic");
+    add(m.leave ? "leave" : m.own || "", m.leave ? places.leave : "→ " + prefix + m.folder + (m.new_folder ? ", new folder" : ""));
+    m.choices.filter(k => k !== m.kind && !(k === "leave" && m.leave) && places[k]).forEach(k => add(k, places[k]));
+    if (m.leave) add("copy", "Copy into the project"); else if (m.own) add("", "Automatic");
     sel.onchange = () => { sel.blur(); if (sel.value) kinds[m.key] = sel.value; else delete kinds[m.key]; replan(); };
     return sel;
   }
@@ -59,7 +60,8 @@
     if (!(m.choices || []).length) return row(name, "→ " + (prefix || "") + m.folder + (m.new_folder ? ", new folder" : ""));
     return row(name, "", where(m, prefix));
   }
-  const undone = r => [r.back || !r.clips ? `Put back ${files(r.back, "item")}.` : "", r.clips ? `Put ${files(r.clips, "clip")} back.` : ""].filter(Boolean).join(" ") + (r.in_use.length ? ` Already used, left in place: ${r.in_use.join(", ")}.` : "")
+  const undone = r => [r.back || !(r.clips || r.copies) ? `Put back ${files(r.back, "item")}.` : "", r.clips ? `Put ${files(r.clips, "clip")} back.` : "", r.copies ? `${files(r.copies, "clip")} use${r.copies === 1 ? "s" : ""} the original again.` : "",
+    r.kept.length ? `Copies still in the project: ${r.kept.join(", ")}.` : ""].filter(Boolean).join(" ") + (r.in_use.length ? ` Already used, left in place: ${r.in_use.join(", ")}.` : "")
     + (r.failed.length ? ` Could not put back: ${r.failed.join(", ")}.` : "");
   const binned = r => r.bins ? `Made ${files(r.bins, "bin")} in Resolve.` : "Resolve already has all the bins.";
 
@@ -97,7 +99,7 @@
 
   function drawMain(s) {
     q(box, "root").textContent = s.media || "";
-    q(box, "note").textContent = note;
+    q(box, "note").textContent = s.work || note;
     const steps = q(box, "steps"); steps.innerHTML = "";
     if (!s.project) { q(box, "state").textContent = "Create or open a project first."; q(box, "list").innerHTML = q(box, "check").innerHTML = ""; return; }
     if (s.found) {
@@ -114,37 +116,41 @@
     const list = q(box, "list"); list.innerHTML = "";
     (s.failed || []).forEach(f => list.append(row(f.name, f.why, button("Try again", () => run("retry")))));
     if (plan) {
-      const n = plan.moves.length, c = plan.clips.length, act = document.createElement("div"); act.className = "files-line";
+      const n = plan.moves.length, rows = plan.clips.filter(m => !m.moving && !m.leave || m.bin.join("/") !== m.from.join("/")), c = rows.length, act = document.createElement("div"); act.className = "files-line";
       if (!plan.checked) list.append(row("Can't check which files Resolve uses. Open this video's project there first, or a used clip may go offline."));
       const what = [n ? files(n, "item") : "", c ? files(c, "clip") : ""].filter(Boolean).join(" and ");
+      if (plan.copying) list.append(row(`Files from outside will be copied into the project: ${size(plan.copying)}. The originals stay.`));
       if (n || c) act.append(button(plan.checked ? `Move ${what}` : "Move anyway", () => run("sort", { confirm: !plan.checked, resolve: plan.resolve, kinds }, sorted), true));
       if (plan.listening) {
         act.innerHTML = ""; const l = s.listen || {}, t = document.createElement("span"); t.style.flex = "1";
-        t.textContent = `Listening for speech to tell A-roll from B-roll: ${Math.min((l.done || 0) + 1, l.total || 1)} of ${l.total || plan.listening}`;
+        t.textContent = `Listening, to tell speech, music and effects apart: ${Math.min((l.done || 0) + 1, l.total || 1)} of ${l.total || plan.listening}`;
         act.append(t, button("Skip", async () => { await post("/api/files_listen_skip"); replan(); }));
       }
-      act.append(button("Cancel", () => { plan = null; post("/api/files_listen_stop"); load(); })); list.append(act);
-      const video = [...plan.moves, ...plan.clips].filter(m => (m.choices || []).includes("a_roll"));
+      act.append(button("Cancel", () => { plan = null; note = ""; post("/api/files_listen_stop"); load(); })); list.append(act);
+      const video = [...plan.moves, ...plan.clips.filter(m => !m.moving)].filter(m => (m.choices || []).includes("a_roll"));
       if (video.length > 1) {
         const all = document.createElement("select"); all.setAttribute("aria-label", "Where to put all videos");
         all.add(new Option("Choose one by one", "-")); all.add(new Option("Automatic", ""));
-        video[0].choices.filter(k => places[k]).forEach(k => all.add(new Option(places[k], k)));
+        video[0].choices.filter(k => k !== "leave" && places[k]).forEach(k => all.add(new Option(places[k], k)));
         const same = video.every(m => (m.own || "") === (video[0].own || "")); all.value = same ? video[0].own || "" : "-";
         all.onchange = () => { all.blur(); if (all.value === "-") return; video.forEach(m => { if (all.value) kinds[m.key] = all.value; else delete kinds[m.key]; }); replan(); };
         list.append(row("All videos", "", all));
       }
-      if (s.listen && s.listen.error) list.append(row("A-roll and B-roll can't be told apart: " + s.listen.error));
-      plan.moves.forEach(m => list.append(item(m, m.name + (m.count > 1 ? ` (${files(m.count)})` : ""))));
+      if (s.listen && s.listen.error) list.append(row("Speech can't be recognised: " + s.listen.error));
+      plan.moves.forEach(m => list.append(item(m, m.name + (m.count > 1 ? ` (${files(m.count)})` : "") + (m.used ? " · its clip in Resolve follows" : ""))));
       plan.left.forEach(m => list.append(row(m.name, "stays: " + m.why)));
-      if (c || plan.clips_left.length) {
+      const only = plan.clips.filter(m => !m.moving);
+      if (only.length || plan.clips_left.length) {
         const h = document.createElement("div"); h.className = "hint"; h.style.marginTop = "10px";
-        h.textContent = `Clips in “${plan.resolve}” in Resolve. Files stay where they are on disk.`; list.append(h);
+        h.textContent = `Clips in “${plan.resolve}” in Resolve`; list.append(h);
       }
       const seen = new Set();   // a dropped bin moves as one line
-      plan.clips.forEach(m => {
-        if (!m.group) return list.append(item(m, m.name, "bin "));
+      const from = ms => ms.some(m => m.copy) ? ` · copy, ${size(ms.reduce((a, m) => a + (m.copy || 0), 0))}` : "";
+      only.forEach(m => {
+        if (!m.group) return list.append(item(m, m.name + from([m]), "bin "));
         if (seen.has(m.key + m.folder)) return; seen.add(m.key + m.folder);
-        list.append(item(m, `${m.group} (${files(plan.clips.filter(x => x.key === m.key && x.folder === m.folder).length, "clip")})`, "bin "));
+        const all = only.filter(x => x.key === m.key && x.folder === m.folder);
+        list.append(item(m, `${m.group} (${files(all.length, "clip")})${from(all)}`, "bin "));
       });
       plan.clips_left.forEach(m => list.append(row(m.name, "stays: " + m.why)));
     }

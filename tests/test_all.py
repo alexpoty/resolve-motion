@@ -156,6 +156,11 @@ class FakeMP:
     def GetRootFolder(self): return self.root
     def AddSubFolder(self, parent, n): f = FakeFolder(n); parent.subs.append(f); return f
     def DeleteFolders(self, fs): self.root.subs = [x for x in self.root.subs if x not in fs]; return True
+    def RelinkClips(self, clips, folder):  # like Resolve: by file name, only when the file is there
+        for c in clips:
+            f = os.path.join(folder, os.path.basename(c.p))
+            if os.path.exists(f) and not getattr(c, "stuck", False): c.p = f
+        return True
     def MoveClips(self, clips, to):
         def drop(f):
             f.clips = [c for c in f.clips if c not in clips]

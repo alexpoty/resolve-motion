@@ -23,6 +23,7 @@ from . import references as refs_lib
 from . import drafts
 from . import brand as bk
 from . import engines
+from . import follow
 from . import footage
 from . import intake
 from . import naming
@@ -167,7 +168,7 @@ POOL = threading.Lock()  # held while the Media Pool's open bin matters: backgro
 
 
 def resolve_busy() -> bool:
-    return bool(SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"] or selects.busy())
+    return bool(SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"] or selects.busy() or follow.WORK["running"])
 
 
 def switch_project(change):
@@ -628,7 +629,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._project(u.path[len("/api/project_"):], data)
         if u.path.startswith("/api/files_"):
             return self._json(*intake.handle(u.path[len("/api/files_"):], data, load_settings(), save_settings,
-                                             SESSION.busy or RENDER["running"] or selects.busy()))
+                                             SESSION.busy or RENDER["running"] or selects.busy() or follow.WORK["running"]))
         if u.path.startswith("/api/titles"):
             return self._titles(u.path[len("/api/titles"):].strip("_"), data)
         if u.path.startswith("/api/selects_"):

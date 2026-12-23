@@ -502,6 +502,16 @@ def move_clips(clips: list, folder) -> list:
     return [c for c in clips if uid(c) in there]
 
 
+def relink(clips: list, path: str) -> bool:
+    """Point clips at a file of the same name in another folder. True only when Resolve itself reports the new path."""
+    from .follow import wait_for
+
+    def there():
+        return all(os.path.exists(f) and os.path.samefile(f, path) for f in (c.GetClipProperty("File Path") or "" for c in clips))
+    project().GetMediaPool().RelinkClips(clips, os.path.dirname(path))
+    return wait_for(there)
+
+
 def drop_empty_bin(name: str) -> None:
     """Remove a bin of the Master bin once nothing is left in it, bins inside included. Anything still there keeps it."""
     mp = project().GetMediaPool()

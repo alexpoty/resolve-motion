@@ -41,6 +41,14 @@ def heard():
     assert False
 
 
+def clips(folder):
+    return folder.clips + [c for x in folder.subs for c in clips(x)]
+
+
+def online(mp):
+    return all(os.path.exists(c.p) for c in clips(mp.root) if c.p)
+
+
 def bins(mp):
     out = {}
     def walk(f, path):
@@ -94,19 +102,21 @@ def test_dropped_folders():
     it.import_tick(); b = bins(mp)
     assert b["01_VIDEO/B_ROLL/fx3"] == ["C1.MP4"] and b["01_VIDEO/B_ROLL/fx3/day2"] == ["C2.MP4"] and b["01_VIDEO/A7"] == ["C9.MP4"]
     assert b["02_AUDIO/MUSIC"] == ["song.wav"] and b["02_AUDIO/MUSIC/Album"] == ["b.wav"]
-    r = it.undo()  # imported: they stay, or the clips would go offline
-    assert os.path.exists(f"{root}/01_VIDEO/B_ROLL/fx3/C1.MP4") and "fx3" in r["in_use"] and os.path.exists(f"{root}/from client/deep/doc.pdf")
+    r = it.undo()  # imported meanwhile: the clips follow their files back
+    assert not r["in_use"] and not r["failed"] and os.path.exists(f"{root}/from client/deep/doc.pdf") and os.path.exists(f"{root}/fx3/day2/C2.MP4")
+    assert online(mp)
 
 
-def test_used_files_never_move():
+def test_used_files_move_with_their_clips_or_not_at_all():
     root, mp = setup()
     a, b = put(root, "used.mp4"), put(root, "cam", "used2.mp4"); put(root, "seq_001.png"); put(root, "free.mp4")
     mp.SetCurrentFolder(mp.root); mp.ImportMedia([a, b, f"{root}/seq_[001-009].png"])
     d = os.path.join(root, "00_ADMIN", "Hub", "previews"); g = put(root, "inmotion.jpg")
     projects._write(os.path.join(d, "drafts.json"), [{"id": "1", "props": {"source": g}}])
     r = it.sort_now()
-    assert r["moved"] == 1 and {x["name"]: x["why"] for x in r["left"]} == {"used.mp4": "used in Resolve", "cam": "used in Resolve",
-        "seq_001.png": "used in Resolve", "inmotion.jpg": "used in Motion"}
+    assert r["moved"] == 3 and {x["name"]: x["why"] for x in r["left"]} == {
+        "seq_001.png": "used in Resolve as a proxy or an image sequence", "inmotion.jpg": "used in Motion"}
+    assert {c.p for c in clips(mp.root)} >= {f"{root}/01_VIDEO/B_ROLL/used.mp4", f"{root}/01_VIDEO/B_ROLL/cam/used2.mp4"} and not os.path.exists(a)
     # another Resolve project is open: nothing can be checked, so nothing moves by itself
     put(root, "new.mp4"); rb._resolve = FakeResolve(); rb._resolve.p.name = "Other"
     assert it.sort_now()["need_confirm"] and os.path.exists(f"{root}/new.mp4")
@@ -264,17 +274,19 @@ def test_clips_in_master_go_to_the_bins():
              put(root, "01_VIDEO", "A7", "PRIVATE", "M4ROOT", "CLIP", "C9.MP4"), put(root, "loose.mov"), put(away, "x.zzz"), put(away, "Caption_1234567890123.mov"), ""]
     rb.import_media(paths, mp.root)
     rb.project().tl = mp.tl = None  # an empty project has no timeline yet
-    disk = files(root); pl = it.plan()
+    pl = it.plan()
     assert len(pl["clips"]) == 6 and [x["name"] for x in pl["clips_left"]] == ["x.zzz"] and len(mp.root.clips) == 9
     try: it.sort_now(resolve="Client"); assert False
     except it.IntakeError: pass
     r = it.sort_now(resolve=pl["resolve"]); b = bins(mp)
-    assert r["clips"] == 6 and not r["moved"] and not r["errors"] and files(root) == disk
+    assert r["clips"] == 6 and r["moved"] == 1 and r["copied"] == 3 and not r["errors"] and online(mp)
+    assert {"01_VIDEO/B_ROLL/C0001.MP4", "01_VIDEO/B_ROLL/loose.mov", "02_AUDIO/MUSIC/song.wav"} <= set(files(root)) and all(map(os.path.exists, paths[:3]))
     assert b["01_VIDEO/B_ROLL"] == ["C0001.MP4", "B-roll gym.mov", "loose.mov"] and not b["01_VIDEO"] and b["02_AUDIO/MUSIC"] == ["song.wav"]
     assert b["01_VIDEO/A_ROLL"] == ["C2.MP4"] and b["01_VIDEO/A7"] == ["C9.MP4"] and len(mp.root.clips) == 3
-    assert it.state()["undo"] == 6
+    assert it.state()["undo"] == 10
     v = next(x for x in next(x for x in mp.root.subs if x.n == "01_VIDEO").subs if x.n == "B_ROLL"); mp.MoveClips([v.clips[0]], next(x for x in mp.root.subs if x.n == "05_VFX"))
     assert it.undo()["clips"] == 5 and bins(mp)["05_VFX"] == ["C0001.MP4"] and not it.state()["undo"]
+    assert files(root) == ["01_VIDEO/A7/PRIVATE/M4ROOT/CLIP/C9.MP4", "01_VIDEO/A_ROLL/C2.MP4", "loose.mov"] and online(mp)
     mp.root.subs = []; pl = it.plan()  # no structure in Resolve yet: nothing moves
     assert not pl["clips"] and "Create structure" in " ".join(x["why"] for x in pl["clips_left"])
 
@@ -321,4 +333,56 @@ def test_silent_clip_needs_no_speech_support():
     from amg import transcribe
     old, transcribe.words = transcribe.words, lambda *a, **k: [{"text": w, "start": i * .5, "end": i * .5 + .45} for i, w in enumerate("hello this is my new gym".split())]
     try: assert speech.hear(g) == "a_roll"
+    finally: transcribe.words = old
+
+
+def test_files_go_where_their_clips_already_are():
+    """Clips were sorted in Resolve by an earlier version, or by hand: the files on disk catch up."""
+    root, mp = setup(); lib = tempfile.mkdtemp()
+    top = {x.n: x for x in mp.root.subs}; sub = lambda t, n: next(x for x in top[t].subs if x.n == n)
+    rb.import_media([put(root, "WHEEL.mp4"), put(root, "01_VIDEO", "LOGO.mp4")], sub("01_VIDEO", "STOCK")); put(root, "WHEELM01.XML")
+    rb.import_media([sound(f"{lib}/hit.wav", 1)], sub("02_AUDIO", "SFX"))
+    item = FakeItem("WHEEL", 0, 50, mp=sub("01_VIDEO", "STOCK").clips[0]); rb.timeline().tracks["video"].append([item])
+    pl = it.plan(); assert not pl["listening"] and [m["folder"] for m in pl["moves"]] == ["01_VIDEO/STOCK"] * 3 and pl["copying"] == 144
+    r = it.sort_now(); assert r == {"moved": 3, "clips": 0, "copied": 1, "errors": [], "left": []}
+    assert files(root) == ["01_VIDEO/STOCK/LOGO.mp4", "01_VIDEO/STOCK/WHEEL.mp4", "01_VIDEO/STOCK/WHEELM01.XML", "02_AUDIO/SFX/hit.wav"]
+    assert item.mp.p == f"{root}/01_VIDEO/STOCK/WHEEL.mp4" and online(mp) and os.path.exists(f"{lib}/hit.wav")
+    pl = it.plan(); assert not pl["moves"] and not pl["clips"]
+    r = it.undo(); assert r["back"] == 3 and r["copies"] == 1 and files(root) == ["01_VIDEO/LOGO.mp4", "WHEEL.mp4", "WHEELM01.XML"] and online(mp)
+    c = it.plan()["clips"][0]; assert c["choices"] == ["leave"]
+    assert it.sort_now(own={c["key"]: "leave"})["copied"] == 0 and sub("02_AUDIO", "SFX").clips[0].p == f"{lib}/hit.wav"
+    c = it.plan()["clips"][0]; assert c["leave"] and it.sort_now(own={c["key"]: "copy"})["copied"] == 1 and not it.plan()["clips"]  # remembered until changed
+
+
+def test_a_clip_that_does_not_follow_brings_its_file_back():
+    from amg import follow
+    root, mp = setup(); lib = tempfile.mkdtemp(); wait, follow.wait_for = follow.wait_for, lambda check, sec=0: check()
+    try:
+        rb.import_media([put(root, "a.mp4"), put(root, "cam", "b.mp4"), put(lib, "c.mp4"), put(lib, "same.mp4"), put(lib, "clash.mp4")], mp.root)
+        put(root, "01_VIDEO", "B_ROLL", "same.mp4"); put(root, "01_VIDEO", "B_ROLL", "clash.mp4", data=b"y")
+        for c in mp.root.clips[:3]: c.stuck = True
+        it.plan(); heard(); r = it.sort_now(); f = files(root)
+        assert "a.mp4" in f and "cam/b.mp4" in f and "01_VIDEO/B_ROLL/c.mp4" not in f and online(mp)
+        assert len(r["errors"]) == 4 and r["copied"] == 1 and "already in B_ROLL" in " ".join(r["errors"])
+        assert next(c.p for c in clips(mp.root) if c.p.endswith("same.mp4")).startswith(root)
+        assert it.undo()["copies"] == 1 and os.path.exists(f"{root}/01_VIDEO/B_ROLL/same.mp4")  # it was there before the sort
+        assert open(f"{root}/01_VIDEO/B_ROLL/clash.mp4", "rb").read() == b"y"
+    finally: follow.wait_for = wait
+
+
+def test_sound_is_told_apart_by_ear():
+    import importlib
+    import numpy as np
+    from amg import transcribe
+    importlib.reload(speech); d = tempfile.mkdtemp(); t = np.arange(16000 * 20) / 16000; tone = np.sin(2 * np.pi * 220 * t) * 0.5
+    def wav(name, y):
+        with wave.open(f"{d}/{name}.wav", "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes((y * 32767).astype(np.int16).tobytes())
+        return f"{d}/{name}.wav"
+    old, transcribe.words = transcribe.words, lambda *a, **k: [{"text": w, "start": i * .5, "end": i * .5 + .45} for i, w in enumerate("hello this is my new gym".split())]
+    try:
+        assert speech.hear(wav("song", tone)) == "music"              # words without silence between them: a song
+        assert speech.hear(wav("voice", tone * (t % 1 < 0.7))) == "voiceover"
+        transcribe.words = lambda *a, **k: []
+        assert speech.hear(wav("booms", tone * (t % 10 < 1))) == "sfx" and speech.hear(wav("short", tone[:32000])) == "sfx"
     finally: transcribe.words = old
