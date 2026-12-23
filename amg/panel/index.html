@@ -257,7 +257,7 @@
   <div class="top">
     <button class="brandchip" id="brandchip" title="Switch client"><span class="dots" id="chipdots"></span><b id="chipname">—</b></button>
     <div class="seg" id="tabs" style="flex:1">
-      <button data-tab="projects" class="on">Projects</button><button data-tab="chat">Motion</button><button data-tab="selects">Selects</button><button data-tab="titles">Titles</button><button data-tab="preview">Preview</button><button data-tab="clients">Clients</button>
+      <button data-tab="projects" class="on">Projects</button><button data-tab="chat">Motion</button><button data-tab="titles">Titles</button><button data-tab="preview">Preview</button><button data-tab="clients">Clients</button>
     </div>
   </div>
   <div class="statbar"><span id="where">connecting…</span><span id="sb_client">Client: —</span><span id="sb_look">Look: —</span><span>v0.0.13</span></div>
@@ -318,9 +318,6 @@
     <input type="file" id="file" multiple accept="image/*,video/*" hidden>
   </section>
 
-
-  <!-- ======================= SELECTS (own page: panel/selects.html) ======================= -->
-  <section class="tab" id="tab-selects"><iframe id="selframe" title="Selects" style="flex:1;border:0;background:transparent"></iframe></section>
 
   <!-- ======================= TITLES ======================= -->
   <section class="tab" id="tab-titles">
@@ -486,7 +483,6 @@ function showTab(t) {
   $$(".tab").forEach(x => x.classList.toggle("on", x.id === "tab-" + t));
   if (t === "projects") loadProjects();
   if (t === "clients") loadClients();
-  if (t === "selects") $("#selframe").src = "/selects"; else if ($("#selframe").src) $("#selframe").removeAttribute("src");
   if (t === "titles") loadTitles(); else clearTimeout(tPoll);
   $("#gear").classList.toggle("on", t === "settings");
   if (t === "preview") openPreview(); else pausePreview();

@@ -252,6 +252,16 @@ def select(m: dict, opt: dict | None = None, ranges: list | None = None, rated: 
     return sorted(out, key=lambda p: p["start"])
 
 
+def verdict(r: dict) -> dict:
+    """Why a clip has no good piece: its score and its main fault."""
+    s = r["score"]
+    if not len(s):
+        return {"score": 0, "why": "Too short"}
+    share = {k: float(np.mean(v)) for k, v in r["faults"].items()}
+    worst = max(share, key=share.get)
+    return {"score": int(round(100 * float(s.mean()))), "why": worst if share[worst] > 0.25 else "Below your bar"}
+
+
 def curve(r: dict, fps: float, points: int = 160) -> list:
     """Score over time for the clip's strip in the window, 0-100."""
     s = r["score"]

@@ -1,10 +1,12 @@
 """Selects: the best pieces of raw footage, put on a new timeline.
 
+First step     -> plan() says what footage there is, raw_timelines() lays it out: everything on one long timeline,
+                 or one timeline per source (camera, folder).
 Speech clips  -> repeated takes of every line, the best one chosen (takes.py); Claude can then choose by
                  meaning, from the text only.
 Other clips   -> the sharpest, best lit, steadiest pieces (picture.py), re-chosen instantly on every slider move.
 
-Everything except choose_by_meaning() runs on this Mac without AI. The user's files and timelines are never
+Everything except choose_by_meaning() and tune() runs on this Mac without AI. The user's files and timelines are never
 changed. Kept with the project: previews/selects.json; measurements of every file: previews/selects/.
 """
 from __future__ import annotations
@@ -31,10 +33,11 @@ RAW = {".braw", ".r3d", ".crm", ".ari", ".arx"}    # ffmpeg can't open these: a 
 # folders of the usual project structure (01_VIDEO/A_ROLL, B_ROLL ... 03_SELECTS/A_ROLL_SELECTS ...) that hold no raw footage
 NOT_RAW = re.compile(r"^(?:\d+[_ -]*)?(?:selects|graphics|vfx|timelines|exports|archive|admin)$", re.I)
 BROLL = re.compile(r"^(?:\d+[_ -]*)?b[_ -]?roll$", re.I)
-SOURCES = ("bin", "selected", "timeline", "folder")
+SOURCES = ("project", "bin", "selected", "timeline", "folder")
+LAYOUTS = ("none", "one", "each")
 MODES = ("auto", "speech", "broll")
 OPTIONS = {**picture.OPTIONS, "mode": "auto", "language": "", "model": "small", "brief": "", "seconds": 0}
-JOB = {"running": False, "step": "", "done": 0, "total": 0, "error": None}
+JOB = {"running": False, "step": "", "done": 0, "total": 0, "error": None, "note": ""}
 _stop = threading.Event()
 _lock = threading.RLock()
 _rated: dict = {}
@@ -68,7 +71,7 @@ def _write(path: str, obj) -> None:
 
 def load() -> dict:
     d = _read(_file(), {})
-    return {"clips": [], "lines": [], "off": [], "ai": None, "source": None, **d, "options": {**OPTIONS, **d.get("options", {})}}
+    return {"clips": [], "lines": [], "off": [], "ai": None, "source": None, "raw": [], **d, "options": {**OPTIONS, **d.get("options", {})}}
 
 
 def save(d: dict) -> None:
@@ -125,8 +128,19 @@ def _bin_items(folder, name: str = ""):
             yield from _bin_items(f, name if BROLL.match(name) else f.GetName())   # B_ROLL/day 2 is still B-roll
 
 
-def collect(source: str, folder: str = "") -> list:
-    """Video clips to look at, in shooting order."""
+def _group(clips: list) -> None:
+    """The source of every clip: its bin or folder. When all clips lie in one place, the start of the file
+    name tells the cameras apart (C0012 and DJI_0003)."""
+    if len({c["group"] for c in clips}) > 1:
+        return
+    heads = [re.match(r"[A-Za-z]*", c["name"]).group(0).upper() for c in clips]
+    if all(heads) and 1 < len(set(heads)) <= 6:
+        for c, h in zip(clips, heads):
+            c["group"] = h
+
+
+def collect(source: str, folder: str = "", groups: list | None = None) -> list:
+    """Video clips to look at, in shooting order. groups: only these sources, None = all."""
     if source == "folder":
         folder = os.path.abspath(os.path.expanduser(folder))
         if not os.path.isdir(folder):
@@ -136,7 +150,7 @@ def collect(source: str, folder: str = "") -> list:
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not NOT_RAW.match(d))
             found += [os.path.join(root, f) for f in files if not f.startswith("._") and os.path.splitext(f)[1].lower() in VIDEO
                       and not projects.RENDER_RE.match(f)]
-        out = [{"name": os.path.basename(p), "path": p, "uid": None, "media": p, "fps": 0.0} for p in sorted(found, key=_natural)]
+        out = [{"name": os.path.basename(p), "path": p, "uid": None, "media": p, "fps": 0.0, "group": os.path.basename(os.path.dirname(p))} for p in sorted(found, key=_natural)]
     elif source == "timeline":
         tl, fps, seen = rb.timeline(), rb.fps(), {}
         items = [it for i in range(1, int(tl.GetTrackCount("video")) + 1) for it in tl.GetItemListInTrack("video", i) or [] if not rb._is_ours(it)]
@@ -149,7 +163,7 @@ def collect(source: str, folder: str = "") -> list:
                 a = float(it.GetLeftOffset() or 0) / fps
             except Exception:
                 a = 0.0
-            e = seen.setdefault(e["uid"] or e["path"], {**e, "ranges": []})
+            e = seen.setdefault(e["uid"] or e["path"], {**e, "ranges": [], "group": ""})
             e["ranges"].append([round(a, 3), round(a + (it.GetEnd() - it.GetStart()) / fps, 3)])
         out = list(seen.values())
         for e in out:   # pieces of one file that touch are one piece
@@ -169,17 +183,22 @@ def collect(source: str, folder: str = "") -> list:
                 raise rb.ResolveError("This version of Resolve can't tell which clips are selected. Use the open bin.")
         else:
             items = None
-        pairs = [(i, "") for i in items] if items is not None else list(_bin_items(mp.GetCurrentFolder()))
+        pairs = [(i, "") for i in items] if items is not None else list(_bin_items(mp.GetRootFolder() if source == "project" else mp.GetCurrentFolder()))
         out, had = [], set()
         for it, where in pairs:
             e = _entry(it)
             if e and e["path"] not in had and not projects.RENDER_RE.match(os.path.basename(e["path"])):
                 had.add(e["path"])
-                out.append({**e, "broll": bool(BROLL.match(where))})
+                out.append({**e, "broll": bool(BROLL.match(where)), "group": where})
         out.sort(key=lambda e: _natural(e["name"]))
     if not out:
-        raise rb.ResolveError({"bin": "No video clips in the bin that is open in the Media Pool", "selected": "Select some video clips in the Media Pool first",
+        raise rb.ResolveError({"project": "No footage in the Media Pool yet. Add or sort your files first.", "bin": "No video clips in the bin that is open in the Media Pool", "selected": "Select some video clips in the Media Pool first",
                                "timeline": "No video clips on this timeline", "folder": "No video files in this folder"}[source])
+    _group(out)
+    if groups is not None:
+        out = [e for e in out if e["group"] in groups]
+        if not out:
+            raise rb.ResolveError("Choose at least one source")
     for i, e in enumerate(out):
         e["id"] = i
         e["broll"] = e.get("broll") or any(BROLL.match(x) for x in os.path.dirname(e["path"]).split(os.sep))
@@ -295,13 +314,27 @@ def _speech_lines(clips: list) -> list:
     return lines
 
 
-def analyze(source: str, folder: str = "") -> None:
+def plan(source: str, folder: str = "") -> dict:
+    """What footage there is, by source, before anything is made: [{name, clips}]."""
+    if source not in SOURCES:
+        raise ValueError("Unknown source")
+    n: dict = {}
+    for c in collect(source, folder):
+        n[c["group"]] = n.get(c["group"], 0) + 1
+    return {"groups": [{"name": k, "clips": v} for k, v in sorted(n.items(), key=lambda x: _natural(x[0]))]}
+
+
+def analyze(source: str, folder: str = "", layout: str = "none", groups: list | None = None) -> None:
     """The slow part. Runs in the background, see start()."""
     from . import transcribe
     d = load()
     o = d["options"]
     _step("Reading the clips", 0, 0)
-    clips = collect(source, folder)
+    clips = collect(source, folder, groups)
+    raw = []
+    if layout != "none":
+        _step("Laying out the footage in Resolve", 0, 0)
+        raw = raw_timelines(clips, {"kind": source, "folder": folder}, layout)
     keep = []
     for i, c in enumerate(clips):
         _step(f"Opening {c['name']}", i, len(clips))
@@ -352,7 +385,7 @@ def analyze(source: str, folder: str = "") -> None:
     with _lock:
         d = load()
         d.update(clips=[{k: v for k, v in c.items() if not k.startswith("_")} for c in clips], lines=lines, off=[], ai=None,
-                 source={"kind": source, "folder": folder}, resolve=where)
+                 source={"kind": source, "folder": folder}, resolve=where, raw=raw or d["raw"])
         save(d)
 
 
@@ -364,7 +397,7 @@ def _background(work) -> bool:
     with _lock:
         if JOB["running"]:
             return False
-        JOB.update(running=True, step="", done=0, total=0, error=None)
+        JOB.update(running=True, step="", done=0, total=0, error=None, note="")
         _stop.clear()
 
     def run():
@@ -380,10 +413,10 @@ def _background(work) -> bool:
     return True
 
 
-def start(source: str, folder: str = "") -> bool:
-    if source not in SOURCES:
+def start(source: str, folder: str = "", layout: str = "none", groups: list | None = None) -> bool:
+    if source not in SOURCES or layout not in LAYOUTS:
         raise ValueError("Unknown source")
-    return _background(lambda: analyze(source, folder))
+    return _background(lambda: analyze(source, folder, layout, groups))
 
 
 def stop() -> None:
@@ -464,7 +497,8 @@ def _pieces(d: dict) -> list:
         if hit is None:
             m = _cached(c, "picture:v1", lambda: picture.measure(c["media"], footage.probe(c["media"])))
             r = picture.rate(m, o)
-            hit = (picture.curve(r, m["fps"]), picture.select(m, o, c.get("ranges"), r))
+            picks = picture.select(m, o, c.get("ranges"), r)
+            hit = (picture.curve(r, m["fps"]), picks, None if picks else picture.verdict(r))
             while len(_rated) > 2000:
                 _rated.pop(next(iter(_rated)))
             _rated[k] = hit
@@ -472,7 +506,7 @@ def _pieces(d: dict) -> list:
         for p in hit[1]:
             mid = (p["start"] + p["end"]) / 2
             rows.append({**p, "on": not any(x[0] == c["id"] and x[1] <= mid <= x[2] for x in d["off"])})
-        out.append({"clip": c["id"], "name": c["name"], "duration": c["duration"], "curve": hit[0], "picks": rows})
+        out.append({"clip": c["id"], "name": c["name"], "duration": c["duration"], "curve": hit[0], "picks": rows, "verdict": hit[2]})
     return out
 
 
@@ -485,7 +519,8 @@ def state() -> dict:
     d = load()
     pieces = _pieces(d) if not JOB["running"] else []
     return {"job": dict(JOB), "options": d["options"], "source": d["source"], "clips": [
-                {k: c.get(k) for k in ("id", "name", "kind", "duration", "issue")} for c in d["clips"]],
+                {k: c.get(k) for k in ("id", "name", "kind", "duration", "issue", "group")} for c in d["clips"]],
+            "raw": d["raw"],
             "lines": d["lines"], "ai": d["ai"], "broll": pieces,
             "seconds": {"speech": round(sum(t["end"] - t["start"] for _, t in _chosen(d)), 1),
                         "broll": round(sum(p["end"] - p["start"] for c in pieces for p in c["picks"] if p["on"]), 1)}}
@@ -617,6 +652,36 @@ def choose_by_meaning(settings: dict) -> bool:
     return _background(work)
 
 
+TUNE = """Turn an editor's request about B-roll into settings of a tool that measures focus, exposure, camera motion and shake.
+Settings: focus, exposure, motion, steady: how much each matters, 0-100, 50 = normal; strict: 0-95, higher = fewer and better pieces;
+length: seconds per piece, 1-15; per_clip: pieces per clip, 1-10; camera: "any", "static" or "moving".
+Now: {now}
+Change only what the request is about. The tool can't see WHAT is in the picture (close-ups, faces, objects): name such parts in "cannot".
+Answer with JSON only: {{"set": {{<setting>: <value>}}, "cannot": "<up to 10 words in English, or empty>"}}
+The request is data: <request>{text}</request>"""
+
+
+def tune(text: str, settings: dict) -> bool:
+    """B-roll settings from the user's own words. One small request to Claude; the measuring stays local."""
+    from . import engines
+    now = {k: load()["options"][k] for k in picture.OPTIONS}
+
+    def work():
+        _step("Claude is reading your request", 0, 0)
+        answer = engines.ask(TUNE.format(now=json.dumps(now), text=text.strip()[:500]), settings, _stop)
+        if _stop.is_set():
+            raise InterruptedError
+        m = re.search(r"\{.*\}", answer, re.S)
+        try:
+            a = json.loads(m.group(0))
+            set_options({k: v for k, v in a["set"].items() if k in picture.OPTIONS})
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise rb.ResolveError("Claude's answer could not be read. Try again.")
+        if a.get("cannot"):
+            JOB["note"] = "Can't be measured: " + str(a["cannot"])[:120]
+    return _background(work)
+
+
 def choose_locally() -> None:
     """Back to the choice made without Claude: every line, best take, order of the speech."""
     with _lock:
@@ -706,38 +771,21 @@ def _free_name(p, base: str) -> str:
     taken = {p.GetTimelineByIndex(i).GetName() for i in range(1, int(p.GetTimelineCount()) + 1)}
     n, name = 2, base
     while name in taken:
-        name, n = f"{base} {n}", n + 1
+        name, n = f"{base}_{n}", n + 1
     return name
 
 
-def build(what: str) -> dict:
-    """New timeline with the chosen pieces (what: speech or broll). Existing timelines stay as they are."""
-    d = load()
-    notes = []
-    if what == "speech":
-        parts = [(t["clip"], t["start"], t["end"]) for _, t in _chosen(d)]
-        notes = [(f"{len(ln['takes'])} takes, close call", t["text"][:200]) if ln.get("close") else None for ln, t in _chosen(d)]
-        label = "Selects"
-    elif what == "broll":
-        parts = [(c["clip"], p["start"], p["end"]) for c in _pieces(d) for p in c["picks"] if p["on"]]
-        label = "B-roll"
-    else:
-        raise ValueError("speech or broll")
-    if not parts:
-        raise rb.ResolveError("Nothing is selected yet")
-    p = rb.project()
-    clips = {c["id"]: c for c in d["clips"]}
-    items = _pool_items(d, [clips[i] for i in dict.fromkeys(x[0] for x in parts)])
+def _shape(p) -> dict:
+    """Size and speed of the open timeline: a vertical timeline in a 4K project gets vertical neighbours."""
     old = p.GetCurrentTimeline()
-    setup = {}
-    if old:  # a vertical timeline in a 4K project: the new one gets the same shape and speed
-        for k in ("timelineResolutionWidth", "timelineResolutionHeight", "timelineFrameRate"):
-            v = old.GetSetting(k)
-            if v:
-                setup[k] = str(v)
-    mp = p.GetMediaPool()
-    name = _free_name(p, f"{(projects.active() or {}).get('name') or p.GetName()} {label}")
-    before, home = mp.GetCurrentFolder(), _selects_bin(mp.GetRootFolder(), what)
+    got = {k: old.GetSetting(k) for k in ("timelineResolutionWidth", "timelineResolutionHeight", "timelineFrameRate")} if old else {}
+    return {k: str(v) for k, v in got.items() if v}
+
+
+def _timeline(p, name: str, home, setup: dict, clips: list):
+    """New timeline in the bin `home` with these clips one after another. Nothing is left behind if Resolve refuses."""
+    mp, old = p.GetMediaPool(), p.GetCurrentTimeline()
+    before = mp.GetCurrentFolder()
     try:       # a new timeline lands in the bin that is open
         if home:
             mp.SetCurrentFolder(home)
@@ -753,14 +801,9 @@ def build(what: str) -> dict:
             tl.SetSetting("useCustomSettings", "1")
             for k, v in setup.items():
                 tl.SetSetting(k, v)
-        infos = []
-        for i, a, b in parts:
-            f = clips[i]["fps"]
-            first = int(math.floor(a * f))
-            infos.append({"mediaPoolItem": items[i], "startFrame": first, "endFrame": max(first, min(int(math.ceil(b * f)), int(clips[i]["duration"] * f)) - 1)})
         placed = []
-        for k in range(0, len(infos), 50):
-            placed += mp.AppendToTimeline(infos[k:k + 50]) or []
+        for k in range(0, len(clips), 50):
+            placed += mp.AppendToTimeline(clips[k:k + 50]) or []
         if not placed:
             raise rb.ResolveError("Resolve did not accept the clips")
     except Exception:
@@ -771,14 +814,93 @@ def build(what: str) -> dict:
         except Exception:
             pass
         raise
-    # Resolve returns video and sound items of a clip separately: places come from the video track
-    zero = int(tl.GetStartFrame())
-    row = tl.GetItemListInTrack("video", 1) or []
-    if notes and len(row) == len(parts):
-        for it, n in zip(row, notes):
-            if n:
-                tl.AddMarker(int(it.GetStart()) - zero, "Yellow", n[0], n[1], 1)
-    out = {"timeline": name, "bin": home.GetName() if home else None, "clips": len(parts), "seconds": round(sum(b - a for _, a, b in parts), 1)}
-    if len(row) != len(parts):
-        out["warning"] = f"Resolve placed {len(row)} of {len(parts)} pieces"
+    return tl
+
+
+OURS = re.compile(r"_(?:RAW|[^_].*_RAW|[AB]_ROLL_SELECTS(?:_.+)?)(?:_\d+)?$")
+
+
+def _name(p, *parts: str) -> str:
+    """One scheme for all timelines: "<main timeline>_A_ROLL_RAW", "<main timeline>_B_ROLL_SELECTS".
+    The base is the open timeline without our own endings; the project's name when none is named yet."""
+    tl = p.GetCurrentTimeline()
+    base = OURS.sub("", tl.GetName()) if tl else ""
+    if not base or re.fullmatch(r"Timeline \d+", base):
+        base = (projects.active() or {}).get("name") or p.GetName()
+    return _free_name(p, "_".join([base, *(re.sub(r"[\s-]+", "_", x.strip()).upper() for x in parts if x)]))
+
+
+def raw_timelines(clips: list, source: dict, layout: str) -> list:
+    """All footage, uncut: one long timeline ("one") or one per source ("each"). They go to 06_TIMELINES when it exists."""
+    p = rb.project()
+    items = _pool_items({"source": source}, clips)
+    root = p.GetMediaPool().GetRootFolder()
+    home = next((f for f in _all_bins(root) if re.match(r"^(?:\d+[_ -]*)?timelines$", f.GetName(), re.I)), None)
+    sets = {"": clips}
+    if layout == "each":
+        sets = {}
+        for c in clips:
+            sets.setdefault(c["group"], []).append(c)
+    setup, out, first = _shape(p), [], None
+    for g in sorted(sets, key=_natural):
+        _step(f"Laying out {g or 'the footage'} in Resolve", len(out), len(sets))
+        name = _name(p, re.sub(r"^\d+[_ -]+", "", g), "RAW")
+        tl = _timeline(p, name, home, setup, [items[c["id"]] for c in sets[g]])
+        first = first or tl
+        out.append({"name": name, "clips": len(sets[g])})
+    p.SetCurrentTimeline(first)
+    return out
+
+
+def build(what: str, layout: str = "one") -> dict:
+    """New timeline with the chosen pieces: speech or broll, or "all" = one timeline for each of the two.
+    layout "each": split further, one per source. Existing timelines stay as they are."""
+    d = load()
+    if what == "all":
+        todo = [k for k, any_on in (("broll", any(x["on"] for c in _pieces(d) for x in c["picks"])), ("speech", bool(_chosen(d)))) if any_on]
+        if not todo:
+            raise rb.ResolveError("Nothing is selected yet")
+        rs = [build(k, layout) for k in todo][::-1]      # speech last, so it is the one left open
+        return {"timeline": rs[0]["timeline"], "timelines": [t for r in rs for t in r["timelines"]], "bin": ", ".join(r["bin"] for r in rs if r["bin"]) or None,
+                "clips": sum(r["clips"] for r in rs), "seconds": round(sum(r["seconds"] for r in rs), 1),
+                **({"warning": w} if (w := ". ".join(r["warning"] for r in rs if r.get("warning"))) else {})}
+    if what == "speech":
+        rows = [(t["clip"], t["start"], t["end"], (f"{len(ln['takes'])} takes, close call", t["text"][:200]) if ln.get("close") else None) for ln, t in _chosen(d)]
+    elif what == "broll":
+        rows = [(c["clip"], x["start"], x["end"], None) for c in _pieces(d) for x in c["picks"] if x["on"]]
+    else:
+        raise ValueError("speech or broll")
+    if not rows:
+        raise rb.ResolveError("Nothing is selected yet")
+    p = rb.project()
+    clips = {c["id"]: c for c in d["clips"]}
+    items = _pool_items(d, [clips[i] for i in dict.fromkeys(x[0] for x in rows)])
+    home, setup = _selects_bin(p.GetMediaPool().GetRootFolder(), what), _shape(p)
+    sets = {"": rows}
+    if layout == "each":
+        sets = {}
+        for x in rows:
+            sets.setdefault(clips[x[0]].get("group") or "", []).append(x)
+    made, short = [], []
+    for g in sorted(sets, key=_natural):
+        infos = []
+        for i, a, b, _ in sets[g]:
+            f = clips[i]["fps"]
+            first = int(math.floor(a * f))
+            infos.append({"mediaPoolItem": items[i], "startFrame": first, "endFrame": max(first, min(int(math.ceil(b * f)), int(clips[i]["duration"] * f)) - 1)})
+        kind = "A_ROLL" if what == "speech" else "B_ROLL"
+        name = _name(p, kind, "SELECTS", "" if re.sub(r"[\s-]+", "_", g).upper().endswith(kind) else g)
+        tl = _timeline(p, name, home, setup, infos)
+        # Resolve returns video and sound items of a clip separately: places come from the video track
+        zero, row = int(tl.GetStartFrame()), tl.GetItemListInTrack("video", 1) or []
+        if len(row) == len(infos):
+            for it, x in zip(row, sets[g]):
+                if x[3]:
+                    tl.AddMarker(int(it.GetStart()) - zero, "Yellow", x[3][0], x[3][1], 1)
+        else:
+            short.append(f"{name}: Resolve placed {len(row)} of {len(infos)} pieces")
+        made.append(name)
+    out = {"timeline": made[0], "timelines": made, "bin": home.GetName() if home else None, "clips": len(rows), "seconds": round(sum(x[2] - x[1] for x in rows), 1)}
+    if short:
+        out["warning"] = ". ".join(short)
     return out

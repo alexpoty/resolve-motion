@@ -305,8 +305,6 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path in ("/", "/index.html"):
             return self._static("index.html", "text/html; charset=utf-8")
-        if u.path == "/selects":
-            return self._static("selects.html", "text/html; charset=utf-8")
         if u.path == "/api/ping":
             return self._json({"ok": True})
         if u.path == "/api/status":
@@ -729,13 +727,15 @@ class Handler(BaseHTTPRequestHandler):
     def _selects(self, what, data):
         """Selects: all local except "meaning", which asks Claude once."""
         try:
-            if what in ("find", "meaning", "build") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
+            if what in ("find", "meaning", "tune", "build") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
                 return self._json({"error": "Motion is still working. Wait for it to finish."}, 409)
             if what not in ("stop", "options") and selects.busy():
                 return self._json({"error": "Selects is still working. Wait for it to finish or stop it."}, 409)
             if what == "find":
                 selects.set_options({k: data[k] for k in ("mode", "language", "model") if k in data})
-                selects.start(data.get("source", "bin"), data.get("folder", ""))
+                selects.start(data.get("source", "project"), data.get("folder", ""), data.get("layout", "none"), data.get("groups"))
+            elif what == "plan":
+                return self._json(selects.plan(data.get("source", "project"), data.get("folder", "")))
             elif what == "stop":
                 selects.stop()
             elif what == "options":
@@ -749,14 +749,17 @@ class Handler(BaseHTTPRequestHandler):
                 selects.set_piece(int(data["clip"]), float(data["start"]), float(data["end"]), bool(data["on"]))
             elif what == "local":
                 selects.choose_locally()
-            elif what == "meaning":
+            elif what in ("meaning", "tune"):
                 s = load_settings()
                 if s["ai"] == "off":
                     return self._json({"error": "Claude is switched off. The local choice keeps working."}, 409)
+                if what == "tune":
+                    selects.tune(str(data["text"]), s)
+                    return self._json({**selects.state(), "claude": True})
                 selects.set_options({k: data[k] for k in ("brief", "seconds") if k in data})
                 selects.choose_by_meaning(s)
             elif what == "build":
-                return self._json(selects.build(data.get("what", "")))
+                return self._json(selects.build(data.get("what", ""), data.get("layout", "one")))
             else:
                 return self._json({"error": "not found"}, 404)
             return self._json({**selects.state(), "claude": load_settings()["ai"] != "off"})
