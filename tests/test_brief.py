@@ -178,10 +178,11 @@ def test_checklist_and_server(monkeypatch):
         assert call("/api/brief")["claude"] is True and call("/api/brief_set", {"seconds": 45})["seconds"] == 45
         r = call("/api/brief_file?name=" + urllib.parse.quote("Бриф.txt") + "&folder=" + urllib.parse.quote(root), "Колено".encode()); assert r["file"] == "Бриф.txt" and r["source"] == "Колено"
         assert "Another project" in call("/api/brief_file?name=a.txt&folder=/x", b"x")["error"]
-        b.JOB["running"] = True
+        monkeypatch.setattr(ps, "installed_version", lambda: "9.9.9"); assert ps.outdated()
+        b.JOB["running"] = True; assert not ps.outdated()      # an update waits for Claude's answer
         try: ps.switch_project(lambda: None); assert False
         except projects.ProjectError: pass
-        finally: b.JOB["running"] = False
+        finally: b.JOB["running"] = False; monkeypatch.setattr(ps, "installed_version", lambda: ps.__version__)
         projects.close() if hasattr(projects, "close") else monkeypatch.setattr(projects, "active", lambda: None)
         assert call("/api/brief") == {"project": False} and "error" in call("/api/brief_set", {"seconds": 5})
     finally: srv.shutdown()
