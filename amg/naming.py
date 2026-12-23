@@ -9,7 +9,6 @@ import re
 from . import projects
 from . import resolve_bridge as rb
 
-VIDEO_STAGES = ("MAIN", "ASSEMBLY", "ROUGH_CUT", "FINAL_CUT")  # named after the video, the rest after the project
 STAGES = ("MAIN", "RAW", "SELECTS", "ASSEMBLY", "ROUGH_CUT", "FINAL_CUT")
 _DATE = r"\d{1,4}[.\-/]\d{1,2}[.\-/]\d{1,4}|(?<!\d)(?:19|20)\d\d(?!\d)"
 
@@ -53,31 +52,6 @@ def short_name() -> str:
     return re.sub(r"[^\w]+", "_", info["topic"])[:40] if info else shorten(p["name"])
 
 
-def _plain_name(name: str) -> bool:
-    return not re.fullmatch(r"(?i)\s*timeline[ _]?\d*\s*", name) and shorten(name) != "Project"
-
-
-def video_name(timeline: str | None = None) -> str:
-    """Short name of the video being cut: from the open timeline ("08-01-2027-Patella tendon rehab" or
-    "Patella_ASSEMBLY" -> Patella), else the linked one, else the project's short name.
-    timeline: look at this name only."""
-    names = [timeline]
-    if timeline is None:
-        tl = rb.project().GetCurrentTimeline()
-        names = [tl.GetName() if tl else None, ((projects.active() or {}).get("timeline") or {}).get("name")]
-    for name in names:
-        if not name or not _plain_name(name):
-            continue
-        stage = stage_of(name)
-        if not stage:
-            return shorten(name)
-        if stage in VIDEO_STAGES:
-            m = re.match(r"(?i)(.+?)[\s_\-]+" + stage.replace("_", r"[\s_\-]+") + r"(?![^\W_])", name)
-            if m:
-                return re.sub(r"[^\w]+", "_", m[1]).strip("_")
-    return short_name()
-
-
 def suggest(path: str) -> dict:
     """For the new project form, from the picked folder's name: client, short project name, and the saved
     client card of that name."""
@@ -111,13 +85,21 @@ def timeline_names() -> list:
     return [t.GetName() for t in tls if t]
 
 
+def video_name(timeline: str) -> str:
+    """Short name of one video of the project, told by its timeline: "08-01-2027-Patella tendon rehab" and
+    Patella_ROUGH_CUT_V2 -> Patella. Timelines that hold the project's footage (RAW, SELECTS) -> the project's name."""
+    if stage_of(timeline) in ("RAW", "SELECTS"):
+        return short_name()
+    own = re.sub(r"(?i)[\s_-]+(?:main|assembly|rough[\s_-]?cut|final[\s_-]?cut)(?:[\s_-]*v?\d+)?$", "", timeline)
+    return short_name() if re.fullmatch(r"(?i)timeline[ _]?\d*", own.strip()) else shorten(own)
+
+
 def timeline_name(stage: str, part: str = "", extra: str = "", short: str = "") -> str:
-    """A free name for a new timeline. short: used instead of the project's or the video's name."""
+    """A free name for a new timeline. short: instead of the project's name, for one video of several."""
     if stage not in STAGES:
         raise ValueError(f"stage must be one of {', '.join(STAGES)}")
     part, extra = (re.sub(r"[^\w]+", "_", x or "").strip("_").upper() for x in (part, extra))
-    first = re.sub(r"[^\w]+", "_", short).strip("_")[:40] or (video_name() if stage in VIDEO_STAGES else short_name())
-    base = "_".join(x for x in (first, part, stage, extra) if x)
+    base = "_".join(x for x in (re.sub(r"[^\w]+", "_", short).strip("_")[:40] or short_name(), part, stage, extra) if x)
     taken, name, n = {x.casefold() for x in timeline_names()}, base, 2
     while name.casefold() in taken:
         name, n = f"{base}_V{n}", n + 1
