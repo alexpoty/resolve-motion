@@ -404,9 +404,21 @@ def _find_bin(root, bin_id: str):
     return None
 
 
+GRAPHICS_BIN = re.compile(r"^\d*[\s_.-]*graphics$", re.I)  # "04_GRAPHICS" in the user's project structure
+
+
+def graphics_bin(root):
+    """The project's own graphics bin, at the top or one level down. None: the project has no such structure."""
+    top = root.GetSubFolderList() or []
+    for f in [*top, *(s for t in top for s in t.GetSubFolderList() or [])]:
+        if GRAPHICS_BIN.match(f.GetName() or ""):
+            return f
+    return None
+
+
 def media_bin():
-    """Media Pool bin for everything Motion imports: named after the timeline. An existing bin with that
-    name is reused, and an open Motion project remembers its bin if the timeline or bin is renamed."""
+    """Media Pool bin for everything Motion imports: named after the timeline, inside the project's graphics
+    bin (04_GRAPHICS) if there is one. An existing bin with that name is reused, and an open Motion project remembers its bin if the timeline or bin is renamed."""
     from . import projects
     mp = project().GetMediaPool()
     root = mp.GetRootFolder()
@@ -414,9 +426,10 @@ def media_bin():
     found = _find_bin(root, saved["uid"]) if saved.get("uid") else None
     name = saved.get("name") or timeline().GetName()
     if not found:
-        found = next((f for f in (root.GetSubFolderList() or []) if f.GetName() == name), None)
+        home = graphics_bin(root) or root
+        found = next((f for f in (home.GetSubFolderList() or []) if f.GetName() == name), None)
     if not found:
-        found = mp.AddSubFolder(root, name)
+        found = mp.AddSubFolder(home, name)
     if not found:
         raise ResolveError(f"Could not create the Media Pool bin \"{name}\"")
     now = {"name": found.GetName(), "uid": uid(found)}
@@ -425,14 +438,72 @@ def media_bin():
     return found
 
 
-def import_media(paths: list) -> list:
-    """Import files into the timeline's bin, leaving the bin the user has open as it was."""
+def _child_bin(folder, name: str, plain):
+    return next((x for x in (folder.GetSubFolderList() or []) if plain(x.GetName()) == plain(name)), None)
+
+
+def mirror_bin(parts: list, plain):
+    """Bin for a file kept in <video project>/<parts>: the user's bins mirror the folders on disk, so
+    02_AUDIO/MUSIC goes to the bin of that name, made when only its parent is there. plain() makes names
+    comparable. Without mirrored bins: the timeline's bin, or the top of the Media Pool."""
+    from . import projects
+    mp = project().GetMediaPool()
+    root = mp.GetRootFolder()
+    if parts:
+        for start in [root, *(root.GetSubFolderList() or [])]:
+            hit = _child_bin(start, parts[0], plain)
+            if hit:
+                for name in parts[1:]:
+                    hit = _child_bin(hit, name, plain) or mp.AddSubFolder(hit, name) or hit
+                return hit
+    return media_bin() if projects.target_state()["ok"] and project().GetCurrentTimeline() else root
+
+
+def make_bins(template: dict, plain) -> int:
+    """Make the bins {top: [inside, ...]} that are not in the Media Pool yet. Returns how many were made."""
+    mp = project().GetMediaPool()
+    root, made = mp.GetRootFolder(), 0
+    try:
+        before = mp.GetCurrentFolder()
+    except Exception:
+        before = None
+
+    def ensure(parent, name):
+        nonlocal made
+        hit = _child_bin(parent, name, plain)
+        if not hit:
+            hit = mp.AddSubFolder(parent, name)
+            if not hit:
+                raise ResolveError(f"Could not create the Media Pool bin \"{name}\"")
+            made += 1
+        return hit
+    try:
+        for top, subs in template.items():
+            t = ensure(root, top)
+            for s in subs:
+                ensure(t, s)
+    finally:
+        if before:
+            mp.SetCurrentFolder(before)
+    return made
+
+
+def missing_bins(template: dict, plain) -> int:
+    root, n = project().GetMediaPool().GetRootFolder(), 0
+    for top, subs in template.items():
+        t = _child_bin(root, top, plain)
+        n += (not t) + sum(not (t and _child_bin(t, s, plain)) for s in subs)
+    return n
+
+
+def import_media(paths: list, folder=None) -> list:
+    """Import files into a bin (default: the timeline's), leaving the bin the user has open as it was."""
     mp = project().GetMediaPool()
     try:
         before = mp.GetCurrentFolder()
     except Exception:
         before = None
-    mp.SetCurrentFolder(media_bin())
+    mp.SetCurrentFolder(folder or media_bin())
     try:
         items = mp.ImportMedia(list(paths)) or []
     finally:
@@ -461,7 +532,8 @@ def _is_ours(it) -> bool:
         return False
     rp = os.path.realpath(path)
     parts = os.path.basename(rp), os.path.basename(os.path.dirname(rp))
-    if parts[1] == "renders" and projects.RENDER_RE.match(parts[0]):
+    if projects.RENDER_RE.match(parts[0]) and (parts[1] == "renders" or GRAPHICS_BIN.match(
+            os.path.basename(os.path.dirname(os.path.dirname(rp))))):
         return True
     if rp.startswith(os.path.realpath(WORK_DIR) + os.sep):
         return True
@@ -471,8 +543,10 @@ def _is_ours(it) -> bool:
         old = []
     for folder in [*projects.known_folders(), *_project_dirs().values(), *old]:
         base = os.path.realpath(folder)
+        home = projects.home_of(folder)
+        own = [os.path.join(home, "images"), os.path.join(home, "icons")] if home else []
         if any(rp.startswith(os.path.join(base, sub) + os.sep)
-               for sub in (os.path.join("assets", "images"), os.path.join("assets", "icons"), projects.META)):
+               for sub in (os.path.join("assets", "images"), os.path.join("assets", "icons"), projects.meta_dir(folder), *own)):
             return True
     return False
 
@@ -772,6 +846,10 @@ def project_paths(create: bool = True) -> dict:
         except Exception:
             root = os.path.join(save_root(), "_general")
     subs = {**SUBDIRS, "previews": p.get("previews") or "previews"} if p else SUBDIRS
+    if p and p.get("home"):  # the user's own structure: only graphics and pictures are visible, the rest is ours
+        subs.update(renders=p["home"], images=os.path.join(p["home"], "images"), icons=os.path.join(p["home"], "icons"),
+                    audio=os.path.join(projects.meta_dir(root), "audio"),
+                    references=os.path.join(projects.meta_dir(root), "references"))
     out = {"root": root}
     for k, sub in subs.items():
         out[k] = os.path.join(root, sub)

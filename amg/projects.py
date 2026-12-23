@@ -2,7 +2,7 @@
 
 The user's folder IS the project folder (nothing extra is created around it):
   <folder>/renders, assets/{audio,images,icons}, references   - files the user may need
-  <folder>/.motion/                                            - service files:
+  <folder>/.motion/, or <folder>/00_ADMIN/Hub/ in the user's own folder structure - service files:
       project.json   name, client, look, linked Resolve project + timeline, Media Pool bin, AI session
       chat.json      conversation shown in the panel
       previews/      drafts.json, words.json, layout.json, reel_style.json, preview frames, proxy
@@ -24,6 +24,7 @@ import uuid
 from . import resolve_bridge as rb
 
 META = ".motion"
+ADMIN_RE = re.compile(r"^\d*[\s_.-]*admin$", re.I)  # "00_ADMIN" in the user's project structure
 RENDER_RE = re.compile(r"^[A-Za-z]+_\d{13}(_[^/]*)?\.mov$")  # names given by render_and_place
 _tlock = threading.RLock()
 
@@ -75,8 +76,21 @@ def _registry() -> dict:
     return {"active": r.get("active"), "projects": r.get("projects") or [], "hidden": r.get("hidden") or []}
 
 
+def meta_dir(folder: str) -> str:
+    """Service folder of a project, relative to it. The user keeps everything about a video in its folder:
+    the hub's files go to 00_ADMIN/Hub there. Projects that already have .motion keep it."""
+    if not os.path.isdir(os.path.join(folder, META)):
+        try:
+            own = next((n for n in sorted(os.listdir(folder)) if ADMIN_RE.match(n) and os.path.isdir(os.path.join(folder, n))), None)
+        except OSError:
+            own = None
+        if own:
+            return os.path.join(own, "Hub")
+    return META
+
+
 def _meta_file(folder: str) -> str:
-    return os.path.join(folder, META, "project.json")
+    return os.path.join(folder, meta_dir(folder), "project.json")
 
 
 def _norm(path: str) -> str:
@@ -119,6 +133,11 @@ def folder_of_active() -> str | None:
 
 def known_folders() -> list:
     return [e["folder"] for e in _registry()["projects"]]
+
+
+def home_of(folder: str) -> str | None:
+    """Where a project keeps its graphics inside the user's own folder structure (see _graphics_home)."""
+    return (_read(_meta_file(folder), None) or {}).get("home")
 
 
 def update(**fields) -> dict | None:
@@ -210,6 +229,16 @@ def current_target() -> dict:
             "timeline": {"name": tl.GetName(), "uid": rb.uid(tl)}}
 
 
+def _graphics_home(folder: str, name: str) -> str | None:
+    """A folder with the user's own structure (04_GRAPHICS next to 01_VIDEO...): graphics go inside it, in a
+    folder named after the timeline, like the bin in Resolve. None: the picked folder is used directly."""
+    try:
+        own = next((n for n in sorted(os.listdir(folder)) if rb.GRAPHICS_BIN.match(n) and os.path.isdir(os.path.join(folder, n))), None)
+    except OSError:
+        own = None
+    return os.path.join(own, rb.safe_name(name)) if own else None
+
+
 def create(folder: str, name: str = "", client: str | None = None, look: str | None = None) -> dict:
     folder = _check_folder(folder)
     if exists_in(folder):
@@ -220,7 +249,8 @@ def create(folder: str, name: str = "", client: str | None = None, look: str | N
         target = {}
     name = (name or "").strip() or (target.get("timeline") or {}).get("name") or os.path.basename(folder)
     with _locked():
-        meta = _new_meta(name, client, look, root=folder, previews=os.path.join(META, "previews"), **target)
+        meta = _new_meta(name, client, look, root=folder, previews=os.path.join(meta_dir(folder), "previews"),
+                         home=_graphics_home(folder, (target.get("timeline") or {}).get("name") or name), **target)
         _write(_meta_file(folder), meta)
         _register(meta, folder)
     rb.project_paths()  # make the subfolders
@@ -275,7 +305,8 @@ def _repoint(folder: str, meta: dict, old: str, new: str) -> None:
         return v
     prev = os.path.join(folder, meta.get("previews") or "previews")
     for f in (os.path.join(prev, "drafts.json"), os.path.join(prev, "proxy", "proxy.json"),
-              os.path.join(folder, "references", "references.json")):
+              os.path.join(folder, "references", "references.json"), os.path.join(folder, meta_dir(folder), "references", "references.json"),
+              os.path.join(folder, meta_dir(folder), "files.json")):
         d = _read(f, None)
         if d is not None:
             _write(f, fix(d))
@@ -301,15 +332,21 @@ def duplicate(pid: str, folder: str, name: str = "") -> dict:
         raise ProjectError("Choose a folder outside the original project")
     with _locked():
         new = _new_meta((name or "").strip() or f"{meta['name']} copy", meta.get("client"), meta.get("look"),
-                        root=folder, previews=os.path.join(META, "previews"))
+                        root=folder, previews=os.path.join(meta_dir(folder), "previews"),
+                        home=meta.get("home"))
         src_prev = os.path.join(src, meta.get("previews") or "previews")
         dst_prev = os.path.join(folder, new["previews"])
         if os.path.isdir(src_prev):
             shutil.copytree(src_prev, dst_prev, dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns("proxy", "live", "frame_*", "words_meta.json"))
-        for sub in ("assets", "references"):
+        home = meta.get("home")
+        for sub in (os.path.join(home, "images"), os.path.join(home, "icons")) if home else ("assets", "references"):
             if os.path.isdir(os.path.join(src, sub)):
                 shutil.copytree(os.path.join(src, sub), os.path.join(folder, sub), dirs_exist_ok=True)
+        old_meta, new_meta = os.path.join(src, meta_dir(src)), os.path.join(folder, meta_dir(folder))
+        if os.path.isdir(os.path.join(old_meta, "references")):
+            shutil.copytree(os.path.join(old_meta, "references"), os.path.join(new_meta, "references"), dirs_exist_ok=True)
+        _repoint(folder, new, old_meta, new_meta)
         # previews first: with the pre-0.0.10 layout they sit in another subfolder
         _repoint(folder, new, src_prev, dst_prev)
         _repoint(folder, new, src, folder)
@@ -320,6 +357,9 @@ def duplicate(pid: str, folder: str, name: str = "") -> dict:
                 d.pop("placed", None)
                 d.pop("removed", None)
             _write(dfile, ds)
+        files = _read(os.path.join(old_meta, "files.json"), {})
+        if files:  # same media folder; what was sorted and caught belongs to the original
+            _write(os.path.join(new_meta, "files.json"), {k: files[k] for k in ("media", "folders", "to_resolve") if k in files})
         _write(_meta_file(folder), new)
         _register(new, folder)
     rb.project_paths()
@@ -461,7 +501,7 @@ def switch_to_timeline() -> bool:
 # --------------------------------------------------------------------- chat
 def _chat_file() -> str | None:
     folder = folder_of_active()
-    return os.path.join(folder, META, "chat.json") if folder else None
+    return os.path.join(folder, meta_dir(folder), "chat.json") if folder else None
 
 
 def chat() -> list:

@@ -629,6 +629,22 @@ def test_project_folder_is_used_directly():
         restore()
 
 
+def test_own_folder_structure_is_respected():
+    from amg import projects, resolve_bridge as rb, server as srv
+    rb._resolve = FakeResolve(); _, restore = _fakes()
+    try:
+        d = os.path.join(tempfile.mkdtemp(), "client"); mine = ["00_ADMIN", "01_VIDEO", "04_GRAPHICS"]
+        for n in mine: os.makedirs(os.path.join(d, n))
+        projects.create(d); srv.eg_caption("hi", 1, 2); r = srv.render_drafts()["results"][0]
+        assert os.path.dirname(r["file"]) == os.path.join(d, "04_GRAPHICS", "TL"), r
+        assert sorted(os.listdir(d)) == mine and os.path.exists(os.path.join(d, "00_ADMIN", "Hub", "project.json")) and sorted(os.listdir(os.path.dirname(r["file"])))[1:] == ["icons", "images"]
+        it = lambda *a: type("I", (), {"GetMediaPoolItem": lambda s: FakeMPItem(os.path.join(d, *a))})()
+        assert rb._is_ours(it("04_GRAPHICS", "TL", os.path.basename(r["file"]))) and rb._is_ours(it("04_GRAPHICS", "TL", "images", "a.png"))
+        assert not rb._is_ours(it("04_GRAPHICS", "TITLES", "logo.mov")) and not rb._is_ours(it("01_VIDEO", "A001.mov"))
+    finally:
+        restore()
+
+
 def test_bin_named_after_timeline():
     from amg import projects, resolve_bridge as rb
     rb._resolve = FakeResolve(); mp = rb.project().GetMediaPool(); tl = rb.timeline()
@@ -646,6 +662,11 @@ def test_bin_named_after_timeline():
         existing = mp.AddSubFolder(mp.root, "Reel final")
         rb.import_media(["/c.mov"])
         assert [c.p for c in existing.clips] == ["/c.mov"]
+        mp.root.subs.clear(); video = mp.AddSubFolder(mp.root, "01_VIDEO"); mp.AddSubFolder(video, "A_ROLL")
+        g = mp.AddSubFolder(mp.root, "04_GRAPHICS"); mp.AddSubFolder(g, "TITLES")  # the user's own structure
+        rb.import_media(["/d.mov"]); rb.import_media(["/e.mov"])
+        assert [f.n for f in mp.root.subs] == ["01_VIDEO", "04_GRAPHICS"] and [f.n for f in g.subs] == ["TITLES", "Reel final"]
+        assert len(g.subs[1].clips) == 2
     finally:
         restore()
 
