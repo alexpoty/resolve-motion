@@ -16,6 +16,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from typing import Iterator
 
 SYSTEM_PROMPT = """You are the motion designer inside "Resolve Motion", a panel in DaVinci Resolve Studio.
@@ -260,6 +261,53 @@ def parse_stream_json(lines, engine=None) -> Iterator[dict]:
             yield {"type": "done", "cost_usd": ev.get("total_cost_usd"), "usage": ev.get("usage"),
                    "error": ev.get("is_error", False),
                    "text": ev.get("result") if ev.get("is_error") else None}
+
+
+def ask(prompt: str, settings: dict, stop=None) -> str:
+    """One question, one text answer: no tools, no project, no conversation. stop: threading.Event."""
+    if settings.get("engine") == "api":
+        import anthropic
+        client = anthropic.Anthropic(api_key=settings["api_key"]) if settings.get("api_key") else anthropic.Anthropic()
+        with client.beta.messages.stream(model=settings["model_api"], max_tokens=32000, messages=[{"role": "user", "content": prompt}],
+                                         output_config={"effort": settings.get("effort") or "medium"},
+                                         betas=["server-side-fallback-2026-07-01"], fallbacks="default") as st:
+            for _ in st:
+                if stop is not None and stop.is_set():
+                    return ""
+            r = st.get_final_message()
+        if r.stop_reason == "refusal":
+            raise RuntimeError("The model declined this request.")
+        return "".join(b.text for b in r.content if b.type == "text")
+    exe = find_claude()
+    if not exe:
+        raise RuntimeError("Claude Code not found. Open the Claude app once, or use Local choice.")
+    cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
+    if settings.get("model_subscription"):
+        cmd += ["--model", settings["model_subscription"]]
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                         cwd=tempfile.gettempdir())
+    text = prompt
+    for _ in range(600):
+        try:
+            out, err = p.communicate(text, timeout=1)
+            break
+        except subprocess.TimeoutExpired:
+            text = None     # already sent
+            if stop is not None and stop.is_set():
+                p.kill()
+                p.communicate()
+                return ""
+    else:
+        p.kill()
+        p.communicate()
+        raise RuntimeError("Claude did not answer in 10 minutes. Try again.")
+    try:
+        d = json.loads(out)
+    except ValueError:
+        raise RuntimeError((err or out or "").strip()[-300:] or f"claude exited {p.returncode}")
+    if d.get("is_error") or not d.get("result"):
+        raise RuntimeError(str(d.get("result") or "Claude gave no answer")[:300])
+    return d["result"]
 
 
 # -------------------------------------------------------------------- api

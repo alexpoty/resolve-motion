@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Selects</title>
+<style>
+  /* Working screen only: the final look comes with the new hub design. All data comes from /api/selects*. */
+  :root { --bg:#08080a; --panel:#111114; --raised:#1a1a1f; --line:#222228; --text:#f5f5f7; --dim:#8b8b95; --acc:#2f6bff; --err:#ff5d52; --ok:#34d27b; }
+  * { box-sizing:border-box; } [hidden] { display:none !important; }
+  body { margin:0; height:100vh; display:flex; flex-direction:column; background:var(--bg); color:var(--text); font:13px/1.45 Inter, -apple-system, "Helvetica Neue", sans-serif; -webkit-font-smoothing:antialiased; }
+  button, select, input, textarea { font:inherit; color:inherit; } button { cursor:pointer; } button:disabled { opacity:.45; cursor:default; }
+  #scroll { flex:1; overflow:auto; padding:14px; display:flex; flex-direction:column; gap:14px; }
+  .row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; } .grow { flex:1; min-width:0; } .hint { color:var(--dim); font-size:12px; }
+  .btn, .seg button { background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:7px 14px; } .btn:hover:not(:disabled) { background:var(--raised); }
+  .btn.go { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
+  .seg { display:flex; gap:4px; } .seg button { color:var(--dim); } .seg button.on { color:var(--text); background:var(--raised); border-color:#3a3a44; }
+  select, input[type=text], input[type=number], textarea { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:7px 9px; }
+  textarea { width:100%; resize:vertical; min-height:38px; } :focus-visible { outline:2px solid var(--acc); outline-offset:1px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; }
+  .bar { height:4px; border-radius:4px; background:var(--raised); overflow:hidden; margin-top:8px; } .bar i { display:block; height:100%; background:var(--acc); transition:width .3s; }
+  .err { color:var(--err); }
+  .sliders { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px 18px; } .sliders label { display:block; } .sliders span { float:right; color:var(--dim); }
+  input[type=range] { width:100%; accent-color:var(--acc); margin:4px 0 0; }
+  .item { display:grid; grid-template-columns:112px 1fr auto; gap:12px; align-items:start; padding:10px 0; border-top:1px solid var(--line); } .item.off { opacity:.45; }
+  .pic { position:relative; width:112px; height:72px; border:0; padding:0; border-radius:8px; overflow:hidden; background:#000; } .pic img { width:100%; height:100%; object-fit:cover; display:block; }
+  .pic::after { content:"▶"; position:absolute; inset:0; display:grid; place-items:center; opacity:0; background:rgba(0,0,0,.4); } .pic:hover::after, .pic:focus-visible::after { opacity:1; }
+  .pic b { position:absolute; right:4px; bottom:4px; font-size:11px; background:rgba(0,0,0,.7); border-radius:5px; padding:0 5px; }
+  .say { font-size:14px; } .tag { color:var(--dim); font-size:12px; } .tag em { font-style:normal; color:var(--text); }
+  .takes { margin:8px 0 0; display:flex; flex-direction:column; gap:4px; } .take { display:grid; grid-template-columns:auto 34px 1fr auto; gap:8px; align-items:baseline; padding:5px 8px; border-radius:8px; background:var(--raised); }
+  .take input { accent-color:var(--acc); } .link { background:none; border:0; padding:0; color:#7ea2ff; } .score { font-variant-numeric:tabular-nums; font-weight:600; }
+  .strip { position:relative; height:44px; display:flex; align-items:flex-end; border-radius:8px; overflow:hidden; background:var(--raised); margin:6px 0 8px; } .strip i { flex:1; background:#3a3f55; }
+  .strip button { position:absolute; top:0; bottom:0; border:1px solid var(--acc); background:rgba(47,107,255,.35); padding:0; border-radius:4px; } .strip button.off { border-color:#555; background:rgba(120,120,130,.15); }
+  .pieces { display:flex; flex-wrap:wrap; gap:12px; } .piece { width:150px; } .piece.off { opacity:.45; } .piece .pic { width:150px; height:88px; }
+  footer { border-top:1px solid var(--line); padding:10px 14px; } 
+  #player { position:fixed; inset:0; background:rgba(0,0,0,.85); display:grid; place-items:center; z-index:5; } #player video { max-width:94vw; max-height:88vh; border-radius:10px; background:#000; }
+</style>
+</head>
+<body>
+<div id="scroll">
+  <div id="noproj" class="hint" hidden>Create or open a project first.</div>
+  <div class="card" id="setup">
+    <div class="row">
+      <select id="source" aria-label="Where the footage is"><option value="bin">Open bin and bins inside it</option><option value="selected">Selected clips</option><option value="timeline">Open timeline</option><option value="folder">Folder on disk…</option></select>
+      <select id="mode" aria-label="Kind of footage"><option value="auto">Speech and B-roll</option><option value="speech">Speech only</option><option value="broll">B-roll only</option></select>
+      <select id="language" aria-label="Language"><option value="">Auto language</option><option value="en">English</option><option value="ru">Russian</option><option value="uk">Ukrainian</option></select>
+      <select id="model" aria-label="Speech recognition"><option value="small">Fast</option><option value="medium">Accurate</option><option value="large">Best</option></select>
+      <span class="grow"></span><button class="btn" id="stop" hidden>Stop</button><button class="btn go" id="find">Find selects</button>
+    </div>
+    <div class="hint" id="status" style="margin-top:8px"></div><div class="bar" id="bar" hidden><i></i></div>
+  </div>
+  <div id="result" hidden>
+    <div class="row" style="margin-bottom:12px"><div class="seg" id="views"><button data-v="speech">Speech</button><button data-v="broll">B-roll</button></div><span class="hint grow" id="skipped"></span></div>
+    <div id="speech">
+      <div class="card" id="ai">
+        <textarea id="brief" rows="1" placeholder="What the video should say (optional): 45-second reel about back pain, strongest line first"></textarea>
+        <div class="row" style="margin-top:8px"><label class="hint">Length, s <input type="number" id="seconds" min="0" max="3600" style="width:76px" placeholder="any"></label><span class="hint grow" id="aitext"></span>
+          <button class="btn" id="local" title="Every line, best take by fluency, sound and picture">Local choice</button><button class="btn go" id="meaning" title="Claude reads the text of the takes. Uses your Claude limit once.">Choose by meaning</button></div>
+      </div>
+      <div id="lines"></div>
+    </div>
+    <div id="broll">
+      <div class="card sliders" id="sliders"></div>
+      <div id="clips"></div>
+    </div>
+  </div>
+</div>
+<footer class="row" id="foot" hidden><span class="grow" id="total"></span><button class="btn go" id="build">Create timeline</button></footer>
+<div id="player" hidden><video controls></video></div>
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const api = (p, b) => fetch(p, b && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json()).catch(() => ({ error: "Motion is not answering" }));
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const sec = s => s < 60 ? s.toFixed(1) + " s" : Math.floor(s / 60) + ":" + String(Math.round(s % 60)).padStart(2, "0");
+const at = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+let S = null, view = null, timer = 0, open = new Set(), message = "";
+const SLIDERS = [["focus", "Focus", 0, 100, 5], ["exposure", "Exposure", 0, 100, 5], ["motion", "Motion", 0, 100, 5], ["steady", "Steadiness", 0, 100, 5],
+                 ["strict", "Strictness", 0, 95, 5], ["length", "Piece length", 1, 15, .5], ["per_clip", "Pieces per clip", 1, 10, 1]];
+$("#sliders").innerHTML = SLIDERS.map(([k, t, a, b, st]) => `<label>${t}<span id="v_${k}"></span><input type="range" id="s_${k}" min="${a}" max="${b}" step="${st}"></label>`).join("")
+  + `<label>Camera<br><select id="camera" style="margin-top:4px"><option value="any">Any</option><option value="static">Static and handheld</option><option value="moving">Moving</option></select></label>`;
+const pic = (c, a, b, label) => `<button class="pic" data-play="${c},${a},${b}" aria-label="Play this piece"><img loading="lazy" alt="" src="/api/selects_thumb?clip=${c}&t=${((a + b) / 2).toFixed(1)}"><b>${label}</b></button>`;
+
+function draw(r) {
+  clearTimeout(timer);
+  if (r.error) { $("#status").innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
+  const none = r.project === false; $("#noproj").hidden = !none; $("#setup").hidden = none; if (none) { $("#result").hidden = $("#foot").hidden = true; return; }
+  const first = !S; S = r; const o = r.options, j = r.job, run = j.running, any = r.clips.length > 0;
+  if (first) { for (const k of ["mode", "language", "model"]) $("#" + k).value = o[k]; if (r.source) $("#source").value = r.source.kind; $("#brief").value = o.brief; $("#seconds").value = o.seconds || ""; }
+  $("#find").disabled = run; $("#find").textContent = any ? "Find again" : "Find selects"; $("#stop").hidden = !run;
+  $("#bar").hidden = !run; $("#bar i").style.width = j.total ? 100 * j.done / j.total + "%" : "15%";
+  $("#status").innerHTML = run ? esc(j.step) + (j.total ? ` · ${j.done + 1 > j.total ? j.total : j.done + 1} of ${j.total}` : "") : j.error ? `<span class="err">${esc(j.error)}</span>`
+    : any ? `${r.clips.length} clips looked at. Your files stay as they are.` : "Finds the best takes of speech and the best B-roll pieces, on this Mac.";
+  if (run) { timer = setTimeout(load, 1000); }
+  const has = { speech: r.lines.length > 0, broll: r.clips.some(c => c.kind === "broll" && !c.issue) };
+  $("#result").hidden = !any || run && !r.lines.length; if (!any) { $("#foot").hidden = true; return; }
+  if (!view || !has[view]) view = has.speech ? "speech" : "broll";
+  $$("#views button").forEach(b => { b.classList.toggle("on", b.dataset.v === view); b.disabled = !has[b.dataset.v]; });
+  const bad = r.clips.filter(c => c.issue); $("#skipped").textContent = bad.length ? `Skipped: ${bad.slice(0, 3).map(c => `${c.name} (${c.issue})`).join(", ")}${bad.length > 3 ? ` and ${bad.length - 3} more` : ""}` : "";
+  $("#speech").hidden = view !== "speech"; $("#broll").hidden = view !== "broll";
+  view === "speech" ? drawLines(r, run) : run || drawClips(r);
+  const n = view === "speech" ? r.lines.filter(l => l.on).length : r.broll.flatMap(c => c.picks).filter(p => p.on).length;
+  $("#foot").hidden = false; $("#total").textContent = message || `${n} ${view === "speech" ? "line" : "piece"}${n === 1 ? "" : "s"}, ${sec(r.seconds[view])}`; $("#build").disabled = run || !n;
+}
+function drawLines(r, run) {
+  $("#meaning").disabled = $("#local").disabled = run; $("#meaning").hidden = !r.claude;
+  $("#aitext").textContent = r.ai ? `Claude: ${r.ai.summary}` : r.claude ? "Now chosen locally. Claude reads only the text." : "Claude is off: chosen by fluency, completeness, sound and picture.";
+  $("#lines").innerHTML = r.lines.map((l, i) => {
+    const t = l.takes.find(x => x.id === l.pick), more = l.takes.length > 1;
+    return `<div class="item${l.on ? "" : " off"}">${pic(t.clip, t.start, t.end, sec(t.end - t.start))}<div><div class="say">${esc(t.text)}</div>
+      <div class="tag">${esc(l.why || t.why.join(", "))}${more ? ` · <button class="link" data-open="${l.id}">${l.takes.length} takes${l.close ? ", close call" : ""}</button>` : ""}</div>
+      ${more && open.has(l.id) ? `<div class="takes">${l.takes.map(x => `<div class="take"><input type="radio" name="l${l.id}" data-take="${l.id},${x.id}"${x.id === l.pick ? " checked" : ""} aria-label="Use this take"><span class="score">${x.score}</span><span>${esc(x.text)}<br><span class="tag">${esc(x.why.join(", "))}</span></span><button class="link" data-play="${x.clip},${x.start},${x.end}">Play</button></div>`).join("")}</div>` : ""}</div>
+      <div class="row"><button class="btn" data-move="${l.id},${i - 1}"${i ? "" : " disabled"} aria-label="Move up">↑</button><button class="btn" data-move="${l.id},${i + 1}"${i < r.lines.length - 1 ? "" : " disabled"} aria-label="Move down">↓</button><button class="btn" data-on="${l.id},${l.on ? 0 : 1}">${l.on ? "Remove" : "Use"}</button></div></div>`;
+  }).join("");
+}
+function drawClips(r) {
+  for (const [k] of SLIDERS) { const v = r.options[k]; if (document.activeElement !== $("#s_" + k)) $("#s_" + k).value = v; $("#v_" + k).textContent = k === "length" ? v + " s" : v; }
+  $("#camera").value = r.options.camera;
+  $("#clips").innerHTML = r.broll.map(c => `<div style="margin-top:16px"><div class="row"><b class="grow">${esc(c.name)}</b><span class="hint">${sec(c.duration)}</span></div>
+    <div class="strip">${c.curve.map(v => `<i style="height:${v}%"></i>`).join("")}${c.picks.map(p => `<button class="${p.on ? "" : "off"}" style="left:${100 * p.start / c.duration}%;width:${100 * (p.end - p.start) / c.duration}%" data-play="${c.clip},${p.start},${p.end}" aria-label="Play from ${at(p.start)}"></button>`).join("")}</div>
+    ${c.picks.length ? `<div class="pieces">${c.picks.map(p => `<div class="piece${p.on ? "" : " off"}">${pic(c.clip, p.start, p.end, sec(p.end - p.start))}<div class="row" style="margin-top:4px"><span class="score">${p.score}</span><span class="tag grow">${esc(p.camera)}</span><button class="link" data-piece="${c.clip},${p.start},${p.end},${p.on ? 0 : 1}">${p.on ? "Remove" : "Use"}</button></div><div class="tag">${esc(p.why.join(", "))}</div></div>`).join("")}</div>` : `<div class="hint">Nothing good enough here. Lower Strictness to see more.</div>`}</div>`).join("");
+}
+const load = async () => draw(await api("/api/selects"));
+const send = async (what, body) => { message = ""; const r = await api("/api/selects_" + what, body || {}); r.error ? (message = r.error, $("#total").textContent = r.error, $("#foot").hidden || 0) : draw(r); if (r.error && $("#foot").hidden) draw(r); return r; };
+$("#find").onclick = async () => {
+  const body = { source: $("#source").value, mode: $("#mode").value, language: $("#language").value, model: $("#model").value };
+  if (body.source === "folder") { const f = await api("/api/pick_folder", { prompt: "Choose the folder with your footage" }); if (!f.path) return f.error && draw(f); body.folder = f.path; }
+  view = null; send("find", body);
+};
+$("#stop").onclick = () => send("stop");
+$("#views").onclick = e => { if (e.target.dataset.v) { view = e.target.dataset.v; message = ""; draw(S); } };
+$("#meaning").onclick = () => send("meaning", { brief: $("#brief").value, seconds: Number($("#seconds").value) || 0 });
+$("#local").onclick = () => send("local");
+$("#build").onclick = async () => { $("#build").disabled = true; $("#total").textContent = "Creating the timeline…"; const r = await api("/api/selects_build", { what: view }); message = r.error || `Opened in Resolve: ${r.timeline}${r.bin ? ` in ${r.bin}` : ""}, ${r.clips} clips, ${sec(r.seconds)}${r.warning ? ". " + r.warning : ""}`; draw(S); };
+let wait = 0;
+$("#sliders").oninput = e => { const k = e.target.id.replace("s_", ""); if (k !== "camera") $("#v_" + k).textContent = k === "length" ? e.target.value + " s" : e.target.value; clearTimeout(wait); wait = setTimeout(() => send("options", { [k]: e.target.value }), 120); };
+document.onclick = e => {
+  const b = e.target.closest("[data-play],[data-open],[data-move],[data-on],[data-piece]"); if (!b) return; const d = b.dataset;
+  if (d.play) { const [c, a, z] = d.play.split(","); $("#player").hidden = false; const v = $("#player video"); v.src = `/api/selects_clip?clip=${c}&start=${a}&end=${z}`; v.play().catch(() => {}); }
+  if (d.open) { const i = +d.open; open.has(i) ? open.delete(i) : open.add(i); draw(S); }
+  if (d.move) { const [id, to] = d.move.split(",").map(Number); send("line", { id, to }); }
+  if (d.on) { const [id, on] = d.on.split(",").map(Number); send("line", { id, on: !!on }); }
+  if (d.piece) { const [clip, start, end, on] = d.piece.split(",").map(Number); send("piece", { clip, start, end, on: !!on }); }
+};
+document.onchange = e => { if (e.target.dataset.take) { const [id, take] = e.target.dataset.take.split(",").map(Number); send("line", { id, take }); } };
+const shut = () => { $("#player").hidden = true; const v = $("#player video"); v.pause(); v.removeAttribute("src"); };
+$("#player").onclick = e => { if (e.target.id === "player") shut(); }; document.onkeydown = e => { if (e.key === "Escape") shut(); };
+load();
+</script>
+</body>
+</html>
