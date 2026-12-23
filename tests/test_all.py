@@ -175,7 +175,8 @@ class FakeProject:
     def SetCurrentTimeline(self, t): self.tl = self.mp.tl = t; return True
     def GetCurrentTimeline(self): return self.tl
     def GetMediaPool(self): return self.mp
-    def GetSetting(self, k): return {"timelineResolutionWidth": "1920", "timelineResolutionHeight": "1080"}.get(k, "25")
+    def GetSetting(self, k): return {"timelineResolutionWidth": "1920", "timelineResolutionHeight": "1080", **self.__dict__.get("settings", {})}.get(k, "25")
+    def SetSetting(self, k, v): self.__dict__.setdefault("settings", {})[k] = v; return True
 
 class FakeResolve:
     def __init__(self): self.p = FakeProject()
@@ -637,7 +638,7 @@ def test_own_folder_structure_is_respected():
         for n in mine: os.makedirs(os.path.join(d, n))
         projects.create(d); srv.eg_caption("hi", 1, 2); r = srv.render_drafts()["results"][0]
         assert os.path.dirname(r["file"]) == os.path.join(d, "04_GRAPHICS", "TL"), r
-        assert sorted(os.listdir(d)) == [".motion", *mine] and sorted(os.listdir(os.path.dirname(r["file"])))[1:] == ["icons", "images"]
+        assert sorted(os.listdir(d)) == mine and os.path.exists(os.path.join(d, "00_ADMIN", "Hub", "project.json")) and sorted(os.listdir(os.path.dirname(r["file"])))[1:] == ["icons", "images"]
         it = lambda *a: type("I", (), {"GetMediaPoolItem": lambda s: FakeMPItem(os.path.join(d, *a))})()
         assert rb._is_ours(it("04_GRAPHICS", "TL", os.path.basename(r["file"]))) and rb._is_ours(it("04_GRAPHICS", "TL", "images", "a.png"))
         assert not rb._is_ours(it("04_GRAPHICS", "TITLES", "logo.mov")) and not rb._is_ours(it("01_VIDEO", "A001.mov"))
@@ -1251,9 +1252,9 @@ def test_selects_from_bin_to_new_timeline():
         s.start("project"); _run_selects(s); assert len(p.tls[-1].tracks["video"][0]) == 1 and s.state()["raw"]     # no new timelines unless asked
         assert s.build("speech", "each")["timelines"] == ["Back_A_ROLL_SELECTS_V4"]
         r = s.build("all"); assert r["timelines"] == ["Back_A_ROLL_SELECTS_V5", "Back_B_ROLL_SELECTS_V3"] and p.tl.GetName() == r["timeline"]
-        from amg import projects as pj
-        pj.update(name="08-01-2027-Patella tendon rehab"); assert pj.timeline_name("fx3", "RAW") == "Patella_FX3_RAW" and s.state()["short"] == "Patella"
-        pj.set_short_name(" Knee / rehab "); assert pj.timeline_name("ROUGH_CUT") == "Knee_rehab_ROUGH_CUT"; pj.set_short_name(""); assert pj.short_name() == "Patella"
+        from amg import projects as pj, naming as nm
+        pj.update(name="08-01-2027-Patella tendon rehab"); assert nm.timeline_name("RAW", "fx3") == "Patella_FX3_RAW" and s.state()["short"] == "Patella"
+        nm.set_short_name(" Knee / rehab "); assert nm.timeline_name("ROUGH_CUT") == "Knee_rehab_ROUGH_CUT"; nm.set_short_name(""); assert nm.short_name() == "Patella"
         was = p.tl; was.DuplicateTimeline = lambda n: mp.CreateEmptyTimeline(n); r = s.next_stage("ASSEMBLY")
         assert r == {"timeline": "Patella_ASSEMBLY", "from": was.GetName()} and p.tl.GetName() == "Patella_ASSEMBLY" and where[-1] == "06_TIMELINES" and was in p.tls
         monkey(engines, "ask", lambda q, *a: '{"set": {"camera": "static", "steady": 90, "mode": "speech"}, "cannot": "close-ups"}')

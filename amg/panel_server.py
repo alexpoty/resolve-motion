@@ -24,6 +24,8 @@ from . import drafts
 from . import brand as bk
 from . import engines
 from . import footage
+from . import intake
+from . import naming
 from . import projects
 from . import resolve_bridge as rb
 from . import selects
@@ -40,7 +42,7 @@ VID_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 DEFAULT_SETTINGS = {"engine": "subscription", "model_subscription": "", "model_api": "claude-opus-5-5",
                     "effort": "medium", "api_key": "", "image_dirs": "",
                     "motion_engine": "hyperframes", "save_dir": "", "preview_first": True, "look": "clean", "quality": "pro",
-                    "ai": "on"}
+                    "ai": "on", "downloads_dir": "", "grab_site": ""}
 
 
 def load_settings() -> dict:
@@ -403,6 +405,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._ranged(selects.preview(int(q["clip"]), float(q["start"]), float(q["end"])), "video/mp4")
             except (KeyError, ValueError, OSError, rb.ResolveError, subprocess.SubprocessError) as e:
                 return self._json({"error": str(e)}, 404)
+        if u.path == "/api/files":
+            s = load_settings()
+            return self._json({**intake.state(), "downloads": s["downloads_dir"] or "~/Downloads", "site": s["grab_site"]})
         if u.path == "/api/drafts":
             try:
                 items = drafts.with_state()
@@ -595,6 +600,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if u.path.startswith("/api/project_"):
             return self._project(u.path[len("/api/project_"):], data)
+        if u.path.startswith("/api/files_"):
+            return self._json(*intake.handle(u.path[len("/api/files_"):], data, load_settings(), save_settings,
+                                             SESSION.busy or RENDER["running"]))
         if u.path.startswith("/api/titles"):
             return self._titles(u.path[len("/api/titles"):].strip("_"), data)
         if u.path.startswith("/api/selects_"):
@@ -748,7 +756,7 @@ class Handler(BaseHTTPRequestHandler):
             elif what == "piece":
                 selects.set_piece(int(data["clip"]), float(data["start"]), float(data["end"]), bool(data["on"]))
             elif what == "name":
-                projects.set_short_name(str(data["short"]))
+                naming.set_short_name(str(data["short"]))
             elif what == "stage":
                 return self._json(selects.next_stage(data.get("stage", "")))
             elif what == "local":
@@ -823,6 +831,7 @@ def main():
     ap.add_argument("--port", type=int, default=PORT)
     a = ap.parse_args()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    intake.watch(lambda: SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"])
     print(f"Resolve Motion panel on http://127.0.0.1:{a.port}")
     srv.serve_forever()
 

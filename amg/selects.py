@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from statistics import median
 
 from . import footage
+from . import naming
 from . import picture
 from . import projects
 from . import resolve_bridge as rb
@@ -534,7 +535,7 @@ def state() -> dict:
     pieces = _pieces(d) if not JOB["running"] else []
     return {"job": dict(JOB), "options": d["options"], "source": d["source"], "clips": [
                 {k: c.get(k) for k in ("id", "name", "kind", "duration", "issue", "group")} for c in d["clips"]],
-            "raw": d["raw"], "short": projects.short_name(),
+            "raw": d["raw"], "short": naming.short_name(),
             "lines": d["lines"], "ai": d["ai"], "broll": pieces,
             "seconds": {"speech": round(sum(t["end"] - t["start"] for _, t in _chosen(d)), 1),
                         "broll": round(sum(p["end"] - p["start"] for c in pieces for p in c["picks"] if p["on"]), 1)}}
@@ -781,14 +782,6 @@ def _pool_items(d: dict, clips: list) -> dict:
     return out
 
 
-def _free_name(p, base: str) -> str:
-    taken = {p.GetTimelineByIndex(i).GetName() for i in range(1, int(p.GetTimelineCount()) + 1)}
-    n, name = 2, base
-    while name in taken:
-        name, n = f"{base}_V{n}", n + 1
-    return name
-
-
 def _shape(p) -> dict:
     """Size and speed of the open timeline: a vertical timeline in a 4K project gets vertical neighbours."""
     old = p.GetCurrentTimeline()
@@ -838,7 +831,7 @@ def _timelines_bin(root):
 def next_stage(stage: str) -> dict:
     """A copy of the open timeline under the name of the next stage (assembly, rough cut, final cut).
     The open one stays as it is, so every stage can be returned to."""
-    if stage not in projects.STAGES:
+    if stage not in naming.STAGES[3:]:
         raise ValueError("Unknown stage")
     p = rb.project()
     tl = p.GetCurrentTimeline()
@@ -846,7 +839,7 @@ def next_stage(stage: str) -> dict:
         raise rb.ResolveError("Open a timeline first")
     mp = p.GetMediaPool()
     before, home = mp.GetCurrentFolder(), _timelines_bin(mp.GetRootFolder())
-    name, was = _free_name(p, projects.timeline_name(stage)), tl.GetName()
+    name, was = naming.timeline_name(stage), tl.GetName()
     try:
         if home:
             mp.SetCurrentFolder(home)
@@ -874,7 +867,7 @@ def raw_timelines(clips: list, source: dict, layout: str) -> list:
     setup, out, first = _shape(p), [], None
     for g in sorted(sets, key=_natural):
         _step(f"Laying out {g or 'the footage'} in Resolve", len(out), len(sets))
-        name = _free_name(p, projects.timeline_name(re.sub(r"^\d+[_ -]+", "", g), "RAW"))
+        name = naming.timeline_name("RAW", re.sub(r"^\d+[_ -]+", "", g))
         tl = _timeline(p, name, home, setup, [items[c["id"]] for c in sets[g]])
         first = first or tl
         out.append({"name": name, "clips": len(sets[g])})
@@ -920,7 +913,7 @@ def build(what: str, layout: str = "one") -> dict:
             # endFrame is the first frame that is NOT used
             infos.append({"mediaPoolItem": items[i], "startFrame": first, "endFrame": max(first + 1, min(int(math.ceil(b * f)), int(round(clips[i]["duration"] * f))))})
         kind = "A_ROLL" if what == "speech" else "B_ROLL"
-        name = _free_name(p, projects.timeline_name(kind, "SELECTS", "" if re.sub(r"[\s-]+", "_", g).upper().endswith(kind) else g))
+        name = naming.timeline_name("SELECTS", kind, "" if re.sub(r"[\s-]+", "_", g).upper().endswith(kind) else g)
         tl = _timeline(p, name, home, setup, infos)
         # Resolve returns video and sound items of a clip separately: places come from the video track
         zero, row = int(tl.GetStartFrame()), tl.GetItemListInTrack("video", 1) or []
