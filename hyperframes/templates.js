@@ -208,7 +208,9 @@
     enter(wrap.querySelectorAll(".lead .w"), 0, 0.05);
     const at = P.keywordSec ?? 0.5, k = wrap.querySelector(".kw");
     if (T) tl.fromTo(k, { yPercent: 60, scale: 1.25, opacity: 0 }, { yPercent: 0, scale: 1, opacity: 1, duration: SP(0.42), ease: E.hero }, at);
-    else tl.from(k, { yPercent: 105, duration: SP(0.62), ease: E.hero }, at);
+    else if (TH.enter === "rise") tl.from(k, { yPercent: 150, duration: SP(0.62), ease: E.hero }, at);
+    // only "rise" has a mask: without it the word would be visible, waiting below its place
+    else tl.fromTo(k, { yPercent: 45, opacity: 0, filter: `blur(${10 * s}px)` }, { yPercent: 0, opacity: 1, filter: "blur(0px)", duration: SP(0.62), ease: E.hero }, at);
     outro(wrap);
   };
 

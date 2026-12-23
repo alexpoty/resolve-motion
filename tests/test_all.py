@@ -1520,3 +1520,9 @@ def test_working_files_stay_in_the_project():
         assert rb.cache_dir("settings").startswith(d) and sorted(x for x in os.listdir(d) if x[0] == ".") == []
     finally:
         restore()
+
+def test_window_server_notices_an_update(monkeypatch):
+    from amg import panel_server as ps
+    assert ps.installed_version() == ps.__version__ and not ps.outdated()
+    monkeypatch.setattr(ps, "__version__", "0.0.1"); assert ps.outdated()
+    monkeypatch.setitem(ps.RENDER, "running", True); assert not ps.outdated()  # never in the middle of work

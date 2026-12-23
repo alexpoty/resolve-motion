@@ -29,8 +29,10 @@ from . import naming
 from . import projects
 from . import resolve_bridge as rb
 from . import selects
+from . import speech
 from . import subtitle_styles as subst
 from . import titles
+from . import __version__
 
 PORT = 47821
 UI_DIR = os.path.join(os.path.dirname(__file__), "panel")
@@ -170,6 +172,30 @@ def resolve_busy() -> bool:
     return bool(SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"] or selects.busy())
 
 
+def installed_version() -> str:
+    """The version on disk: differs from the running one after an update."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "__init__.py"), encoding="utf-8") as fh:
+            return re.search(r'__version__ = "([^"]+)"', fh.read())[1]
+    except (OSError, TypeError):
+        return __version__
+
+
+def outdated() -> bool:
+    """An update was installed while this process kept running, and nothing is being worked on."""
+    return installed_version() != __version__ and not resolve_busy() and not speech.JOB["running"]
+
+
+def restart() -> None:
+    time.sleep(0.4)  # let the answer reach the window
+    os.execv(sys.executable, [sys.executable, "-m", "amg.panel_server", *sys.argv[1:]])
+
+
+RESTART_PAGE = b"""<!doctype html><meta charset="utf-8"><title>Resolve Motion</title>
+<body style="background:#141414;color:#f5f5f5;font:15px system-ui;display:grid;place-items:center;height:100vh;margin:0">Starting the new version...
+<script>setTimeout(function t(){fetch("/api/ping").then(()=>location.reload()).catch(()=>setTimeout(t,500))},1500)</script>"""
+
+
 def switch_project(change):
     """Run a function that changes which project is open, then load that project's client, look and chat."""
     if resolve_busy():
@@ -278,7 +304,7 @@ NO_PROJECT_POST = ("/api/titles", "/api/selects", "/api/upload", "/api/chat", "/
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.17"
+    server_version = f"ResolveMotion/{__version__}"
 
     def log_message(self, *a):  # quiet
         pass
@@ -312,6 +338,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         u = urlparse(self.path)
         if u.path in ("/", "/index.html"):
+            if outdated():
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(RESTART_PAGE)))
+                self.end_headers()
+                self.wfile.write(RESTART_PAGE)
+                threading.Thread(target=restart, daemon=True).start()
+                return
             return self._page()
         m = re.fullmatch(r"/(tools|fonts)/([\w-][\w.-]*\.(?:js|woff2))", u.path)
         if m:
