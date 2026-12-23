@@ -158,7 +158,7 @@ def test_footage_follows_the_script(monkeypatch):
     assert "Claude found 1 more" in run("link")["job"]["note"] and "lunch" in asked[0] and H("match")[0]["scenes"][2]["state"] == "found"
     assert H("use")[0] == {"lines": 6, "videos": 2}
     d = selects.load()
-    assert [x["id"] for x in d["lines"]] == [4, 3, 6, 5, 1, 0, 2] and [x["on"] for x in d["lines"]] == [True] * 6 + [False] and d["lines"][0]["why"] == "V01-S01 P1" and d["lines"][-1]["why"] == "Not in the script" and d["topics"] == ["Knee", "Back"]
+    assert [x["id"] for x in d["lines"]] == [4, 3, 6, 5, 1, 0, 2] and [x["on"] for x in d["lines"]] == [True] * 6 + [False] and d["lines"][0]["why"] == "V01-S01 P1" and d["lines"][-1]["why"] == "Not in the script" and d["topics"] == ["Knee", "Back"] and d["options"]["above"] is False
     assert H("match")[0]["scenes"][2]["state"] == "found"        # the order in Selects doesn't change what is matched
     heard("Weak hips push the knee inside", "Weak hips push the knee", "Your knee clicks when you squat", "Three signs your knee is overloaded", "Strengthen the hips twice a week write me the word knee")
     H("use"); why = {x["id"]: x["why"] for x in selects.load()["lines"]}
@@ -178,10 +178,11 @@ def test_checklist_and_server(monkeypatch):
         assert call("/api/brief")["claude"] is True and call("/api/brief_set", {"seconds": 45})["seconds"] == 45
         r = call("/api/brief_file?name=" + urllib.parse.quote("Бриф.txt") + "&folder=" + urllib.parse.quote(root), "Колено".encode()); assert r["file"] == "Бриф.txt" and r["source"] == "Колено"
         assert "Another project" in call("/api/brief_file?name=a.txt&folder=/x", b"x")["error"]
-        b.JOB["running"] = True
+        monkeypatch.setattr(ps, "installed_version", lambda: "9.9.9"); assert ps.outdated()
+        b.JOB["running"] = True; assert not ps.outdated()      # an update waits for Claude's answer
         try: ps.switch_project(lambda: None); assert False
         except projects.ProjectError: pass
-        finally: b.JOB["running"] = False
+        finally: b.JOB["running"] = False; monkeypatch.setattr(ps, "installed_version", lambda: ps.__version__)
         projects.close() if hasattr(projects, "close") else monkeypatch.setattr(projects, "active", lambda: None)
         assert call("/api/brief") == {"project": False} and "error" in call("/api/brief_set", {"seconds": 5})
     finally: srv.shutdown()
