@@ -109,7 +109,7 @@ def state() -> dict:
     exports = [t for t in tops if intake._plain(os.path.basename(t)) == "exports"]
     music = intake.target_for("music", root, d) if ok else ""
     in_cache = _inside(r.get("cache", ""), p["folder"]) or _inside(r.get("cache", ""), root)
-    auto = {"folder": ok and intake._structured(root), "project": bool(r), "cache": in_cache, "bins": r.get("bins_missing") == 0,
+    auto = {"folder": ok and intake._structured(root), "project": bool(r), "cache": in_cache, "bins": intake._structured(root) and r.get("bins_missing") == 0,
             "dropped": bool(d["batches"]) or loose > 0 or ok and _has_file([intake.target_for("video", root, d)], intake.VIDEO),
             "sorted": ok and bool(d["batches"]) and not loose, "imported": bool(d["batches"]) and not d["queue"],
             "selects": "SELECTS" in stages, "assembly": "ASSEMBLY" in stages, "rough": "ROUGH_CUT" in stages, "final": "FINAL_CUT" in stages,

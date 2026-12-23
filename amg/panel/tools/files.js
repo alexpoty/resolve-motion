@@ -87,7 +87,9 @@
     }
     steps.append(button("Change folder…", async () => { const p = await pick("Main folder of this video project", s.media); if (p) run("folder", { path: p }); }));
     if (s.undo) steps.append(button("Undo last sort", () => run("undo", {}, undone)));
-    q(box, "state").textContent = !s.found ? (s.error || "Folder not found. Connect the disk or change the folder.") : s.auto_note || "";
+    q(box, "state").textContent = !s.found ? (s.error || "Folder not found. Connect the disk or change the folder.")
+      : [s.structured ? "" : "Create structure needs your folder preset: copy 01_VIDEO, 02_AUDIO, 04_GRAPHICS and the rest into this folder.",
+         s.structured && s.bins_missing === 0 ? "Resolve already has the structure." : "", s.auto_note].filter(Boolean).join(" ");
     drawSetup(s.checklist);
     q(box, "auto").checked = !!s.auto; q(box, "res").checked = !!s.to_resolve;
     const list = q(box, "list"); list.innerHTML = "";
