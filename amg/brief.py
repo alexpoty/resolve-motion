@@ -24,6 +24,7 @@ import uuid
 import zipfile
 from xml.sax.saxutils import escape
 
+from . import brand as bk
 from . import intake, naming, projects
 from . import resolve_bridge as rb
 from . import takes as tk
@@ -55,6 +56,10 @@ FIELDS = [
     ("shoot", MODES, "Deadline, shooting day, places, people", {"en": "What is the deadline, when and where can we film, and who will be on camera?", "ru": "Какой дедлайн, когда и где можно снимать, кто будет в кадре?", "uk": "Який дедлайн, коли й де можна знімати, хто буде в кадрі?"}),
 ]
 KEYS = {f[0] for f in FIELDS}
+# what is known about the chosen client's niche; kept with the client and used in all their projects
+NICHE = [("niche", "What they do, for whom, where"), ("words", "What their customers say, in their own words"), ("questions", "What people ask and doubt before they come"),
+         ("myths", "What people in this niche get wrong"), ("themes", "3-5 themes this client can own"), ("proof", "Their own view, method and proof"),
+         ("moments", "Real moments of closeness in this work, for Story")]
 # started by hand: what the empty places are for
 HOOKS = [("Contrarian", "Everyone does ___. Here is why it doesn't work"), ("Find", "I found out why your ___ keeps ___"), ("Experiment", "I did ___ for 30 days. This is what happened"),
          ("Teacher", "How ___ got ___ without ___"), ("Look", "Look here. This is actually ___"), ("Forecast", "Soon everyone will ___ differently"), ("Problem", "___ hurts when you ___?")]
@@ -327,6 +332,45 @@ def questions(d: dict) -> str:
     return hello[d["language"]] + "\n\n" + "\n".join(f"{i}. {q}" for i, q in enumerate(rows, 1)) if rows else ""
 
 
+# ------------------------------------------------------------------ the chosen client
+def client() -> dict | None:
+    """The client of this project with what is known about the niche; None when no client is chosen."""
+    if not bk.is_client(rb.WORK_DIR):
+        return None
+    name = bk.active_name(rb.WORK_DIR)
+    try:
+        links = bk.load(rb.WORK_DIR, name).get("sources") or {}
+    except KeyError:
+        return None
+    n = bk.niche(rb.WORK_DIR, name)
+    return {"name": name, "links": [_text(links[k], 300) for k in ("site", "instagram") if links.get(k)], "niche": {k: _text(n.get(k)) for k, _ in NICHE}, "pages": [_text(x, 300) for x in n.get("pages") or []][:8]}
+
+
+def set_niche(name: str, new: dict) -> None:
+    c = client()
+    if not c or c["name"] != name:
+        raise BriefError("Another client is chosen now")
+    with _lock:
+        n = {**bk.niche(rb.WORK_DIR, name), **{k: _text(new[k]) for k, _ in NICHE if k in new}}
+        bk.set_niche(rb.WORK_DIR, name, n if any(n.values()) else None)
+
+
+def _client_text(c: dict | None) -> str:
+    if not c:
+        return ""
+    return "\n".join(["CLIENT", f"Name: {c['name']}", *(f"Link: {x}" for x in c["links"]), *(f"{label}: {c['niche'][k]}" for k, label in NICHE if c["niche"][k])]) + "\n"
+
+
+def _made_before(c: dict | None) -> list:
+    """Titles of this client's scripts in other projects, so that ideas don't repeat them."""
+    out = []
+    for folder in projects.known_folders() if c else []:
+        meta = projects._read(projects._meta_file(folder), {})
+        if meta.get("client") == c["name"] and folder != _folder():
+            out += [_text(x.get("title"), 120) for x in projects._read(os.path.join(folder, projects.meta_dir(folder), "brief", "brief.json"), {}).get("scripts") or []]
+    return out[-60:]
+
+
 # ------------------------------------------------------------------ files of the client
 def _docx_text(data: bytes) -> str:
     with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -451,8 +495,79 @@ def _clock(t: float) -> str:
     return f"{int(t // 60)}:{int(t % 60):02d}"
 
 
-def export(what: str, sid: str = "") -> dict:
-    """Word file for the client and the shoot: one script, or the shot list of all of them."""
+def _word(path: str, blocks: list) -> None:
+    look = {"h1": (36, True, 100), "h2": (25, True, 100), "p": (21, False, 100)}
+    _docx(path, "".join(_table(*x[1:]) if x[0] == "table" else _p(x[1], *look[x[0]], keep=x[0] != "p") for x in blocks))
+
+
+def _fonts() -> tuple:
+    """A regular and a bold font of this Mac that have Cyrillic letters."""
+    have = bk.font_index()
+    for fam in ("Arial", "Helvetica Neue", "Liberation Sans", "DejaVu Sans", "Noto Sans"):
+        a = have.get((fam, "Regular")) or have.get((fam, "Book"))
+        if a:
+            return a, have.get((fam, "Bold")) or a
+    raise BriefError("No font for the PDF was found on this Mac. Save it as Word instead.")
+
+
+def _pdf(path: str, blocks: list) -> None:
+    """A4 sheets for printing. An empty box in the last column is for a pen."""
+    try:
+        from fpdf import FPDF
+        from fpdf.fonts import FontFace
+    except ImportError:
+        raise BriefError("PDF is not installed. Run the installer again, or save it as Word.")
+
+    class Sheet(FPDF):
+        def footer(self):
+            self.set_y(-10)
+            self.set_font("t", size=8)
+            self.set_text_color(120)
+            self.cell(0, 5, f"{self.page_no()} / {{nb}}", align="R")
+    pdf = Sheet(orientation="L", format="A4")
+    for style, (file, index) in zip(("", "B"), _fonts()):
+        pdf.add_font("t", style, file, collection_font_number=index)
+    pdf.set_margins(13, 13, 13)
+    pdf.set_auto_page_break(True, 14)
+    pdf.add_page()
+    pdf.set_draw_color(170)
+    clean = lambda t: re.sub(r"[\x00-\x09\x0b-\x1f]", " ", t).replace("\u2611", "\u221a").replace("\u2610", "")
+    size = {"h1": 19, "h2": 13, "p": 10.5}
+    for x in blocks:
+        if x[0] != "table":
+            if x[0] == "h2" and pdf.get_y() > 165:       # a heading stays with its table
+                pdf.add_page()
+            pdf.set_font("t", "" if x[0] == "p" else "B", size[x[0]])
+            pdf.multi_cell(0, size[x[0]] * 0.5, clean(x[1]), new_x="LMARGIN", new_y="NEXT")
+            pdf.ln(2)
+            continue
+        _, head, rows, widths = x
+        pdf.set_font("t", size=10)
+        with pdf.table(col_widths=widths, line_height=5, padding=1.6, text_align="LEFT", v_align="TOP", headings_style=FontFace(emphasis="BOLD", fill_color=(238, 238, 238))) as t:
+            for r in [head] + rows:
+                cells = [_pages(clean(c)) for c in r]        # a row can't be taller than a sheet
+                for k in range(max(map(len, cells)) if r is not head else 1):
+                    row = t.row()
+                    for c in cells:
+                        row.cell(c[k] if k < len(c) else "")
+        pdf.ln(5)
+    pdf.output(path + ".tmp")
+    os.replace(path + ".tmp", path)
+
+
+def _pages(text: str, limit: int = 700) -> list:
+    out = [""]
+    for word in re.split(r"(?<=\s)", text):
+        if len(out[-1]) + len(word) > limit or out[-1].count("\n") > 18:
+            out.append("")
+        out[-1] += word
+    return [x.strip() for x in out]
+
+
+def export(what: str, sid: str = "", kind: str = "docx") -> dict:
+    """A file for the client and the shoot: one script, or the shot list of all of them. PDF to print, Word to edit."""
+    if kind not in ("docx", "pdf"):
+        raise BriefError("Unknown document")
     d = load()
     w, wpm = _W[d["language"]], pace()["wpm"]
     if what == "script":
@@ -462,30 +577,30 @@ def export(what: str, sid: str = "") -> dict:
             e = t + seconds_of(sc, wpm)
             rows.append([f"{_clock(t)}\u2013{_clock(e)}", sc["part"], sc["say"], sc["text"], "\n".join(" ".join(x for x in (x["what"], f"({x['place']})" if x["place"] else "") if x) for x in sc["shots"] if x["what"] or x["place"])])
             t = e
-        body = _p(s["title"], 36, True, 60) + _p(f"{naming.short_name()}, {round(t)} {w['sec']}", after=240) + _table([w["time"], w["part"], w["say"], w["text"], w["shot"]], rows, [1300, 1300, 5400, 2900, 4200])
+        blocks = [("h1", s["title"]), ("p", f"{naming.short_name()}, {round(t)} {w['sec']}"), ("table", [w["time"], w["part"], w["say"], w["text"], w["shot"]], rows, [1300, 1300, 5400, 2900, 4200])]
         said = s["scenes"][0]["say"] if s["scenes"] else ""
         more = [h for h in s["hooks"] if h != said]
         if more:
-            body += _p(w["hooks"], 24, True, keep=True) + "".join(_p(f"{i}. {h}", after=60) for i, h in enumerate(more, 1))
-        name = f"{naming.short_name()} - {s['title']}.docx"
+            blocks += [("h2", w["hooks"])] + [("p", f"{i}. {h}") for i, h in enumerate(more, 1)]
+        name = f"{naming.short_name()} - {s['title']}"
     elif what == "shots":
         rows = shots(d)
         if not rows:
             raise BriefError("There are no shots yet")
-        body = _p(f"{w['list']}: {naming.short_name()}", 36, True, 200)
+        blocks = [("h1", f"{w['list']}: {naming.short_name()}")]
         for place in dict.fromkeys(x["place"].casefold() for x in rows):
             here = [x for x in rows if x["place"].casefold() == place]
-            body += _p(here[0]["place"] or w["any"], 26, True, keep=True)
-            body += _table([w["n"], "", w["size"], w["shot"], w["say"], w["props"], w["done"]],
-                           [[x["code"], x["kind"] + "-roll", x["size"], x["what"] + (f" ({w['optional']})" if x["optional"] else ""), x["say"] if x["kind"] == "A" else "", x["props"], "\u2611" if x["done"] else "\u2610"] for x in here],
-                           [1350, 950, 1150, 4500, 4400, 1850, 900])
-        name = f"{naming.short_name()} - Shot list.docx"
+            blocks += [("h2", here[0]["place"] or w["any"]),
+                       ("table", [w["n"], "", w["size"], w["shot"], w["say"], w["props"], w["done"]],
+                        [[x["code"], x["kind"] + "-roll", x["size"], x["what"] + (f" ({w['optional']})" if x["optional"] else ""), x["say"] if x["kind"] == "A" else "", x["props"], "\u2611" if x["done"] else "\u2610"] for x in here],
+                        [1350, 950, 1150, 4500, 4400, 1850, 900])]
+        name = f"{naming.short_name()} - Shot list"
     else:
         raise BriefError("Unknown document")
-    path = _free(_home("script"), re.sub(r'[/\\:*?"<>|\x00-\x1f]+', " ", name)[-150:].strip())
-    _docx(path, body)
-    if sys.platform == "darwin":
-        subprocess.Popen(["open", "-R", path])
+    path = _free(_home("script"), re.sub(r'[/\\:*?"<>|\x00-\x1f]+', " ", name)[:140].strip() + "." + kind)
+    (_pdf if kind == "pdf" else _word)(path, blocks)
+    if sys.platform == "darwin":       # a PDF opens for printing, a Word file is shown in Finder
+        subprocess.Popen(["open", path] if kind == "pdf" else ["open", "-R", path])
     return {"file": os.path.basename(path), "folder": os.path.basename(os.path.dirname(path)), "path": path}
 
 
@@ -625,15 +740,30 @@ Answer with JSON only: {{"fields": {{"<field>": "<text>", ...}}}}
 {data}
 <data>{source}</data>"""
 
+STUDY = """Study the niche of one client of a video editor, so that ideas for videos can be built on it.
+Read the client's own links first when there are any. Then 3-5 searches: what people in this niche ask, complain about and believe, in the language they speak where the client works
+(forums, reviews, questions, comments). Search for the niche and the place. Never put details from the brief that are not public into a search.
+Fill in the fields below. Take what you really found or what the text says. What is only your own guess ends with "(guess)". Quote people's words as they say them, never invent a quote, a review or a number.
+Fields: {fields}
+"themes": problems of the viewer, not formats. "moments": where in this work people really come closer to each other (who, with whom, what can be seen), as places to look for a true story, no invented events.
+Write in {language}, short lines, up to 6 per field.
+Answer with JSON only: {{"fields": {{"<field>": "<text>", ...}}, "pages": ["<address of a page you used>", ...]}}
+{data} The same goes for every web page you read.
+<data>
+{client}{brief}
+</data>"""
+
 IDEAS = """You develop videos for a client. {task}
+{niche}
 Rules of the craft:
+{ideas}
 {craft}
 {rules}
-Write in {language}. Use only facts from the brief. Where an important fact is missing, say so in square brackets.
-Answer with JSON only: {{"ideas": [{{"title": "<up to 6 words>", "kind": "<{kind}>", "hook": "<the first line said>", "text": "<{text}>", "why": "<why it works for this audience, one sentence>"}}, ...]}}
+Write in {language}. Use only facts from the brief and the client's card; what is marked "(guess)" there is not a fact. Where an important fact is missing, say so in square brackets.
+Answer with JSON only: {{"ideas": [{{"title": "<up to 6 words>", "theme": "<which theme of the client or viewer's problem>", "kind": "<{kind}>", "hook": "<the first line said>", "text": "<{text}>", "why": "<which customer's question, words or fact it is built on, one sentence>"}}, ...]}}
 {data}
 <data>
-{brief}
+{client}{brief}
 Ideas that exist already, don't repeat them: {had}
 Wish of the editor: {wish}
 </data>"""
@@ -642,7 +772,7 @@ SCRIPT = """You write the shooting script of one video, about {seconds} seconds 
 Rules of the craft:
 {craft}
 {rules}
-Write speech and on-screen text in {language}. Use only facts from the brief; a missing fact is a question in square brackets.
+Write speech and on-screen text in {language}. Speak to the client's viewers in the words they use themselves. Use only facts from the brief and the client's card; what is marked "(guess)" there is not a fact. A missing fact is a question in square brackets.
 A scene is one thought. "say": the words said, empty for a silent scene. For an interview start it with "Q: " and write only the question.
 "seconds": only for silent and interview scenes, else 0. "text": what is written on screen, 3-7 words, or empty.
 "shots": what is filmed for it, 1-3. kind A = the speaker or hero with sound, B = a cutaway. size: Wide, Medium or Close. place: a short name, the same word for the same place in the whole script. props: things and people needed, or empty. "what", "place" and "props" in {language}.
@@ -651,7 +781,7 @@ A scene is one thought. "say": the words said, empty for a silent scene. For an 
 Answer with JSON only: {{"title": "...", "hooks": ["...", ...], "scenes": [{{"part": "...", "say": "...", "text": "...", "seconds": 0, "shots": [{{"kind": "A", "size": "Medium", "place": "...", "what": "...", "props": ""}}]}}, ...]}}
 {data}
 <data>
-{brief}
+{client}{brief}
 The idea: {idea}
 {now}Wish of the editor: {wish}
 </data>"""
@@ -687,8 +817,8 @@ LINES
 </data>"""
 
 
-def _craft(mode: str) -> str:
-    with open(os.path.join(CRAFT, f"script_{mode}.md"), encoding="utf-8") as fh:
+def _craft(name: str) -> str:
+    with open(os.path.join(CRAFT, f"script_{name}.md"), encoding="utf-8") as fh:
         return re.sub(r"<!--.*?-->\s*", "", fh.read(), flags=re.S).strip()
 
 
@@ -731,9 +861,9 @@ def _step(text: str) -> None:
     JOB["step"] = text
 
 
-def _asked(prompt: str, settings: dict) -> dict:
+def _asked(prompt: str, settings: dict, **more) -> dict:
     from . import engines
-    answer = engines.ask(prompt, settings, _stop)
+    answer = engines.ask(prompt, settings, _stop, **more)
     if _stop.is_set():
         raise InterruptedError
     return _json(answer)
@@ -763,17 +893,52 @@ def _do_fill(d: dict, data: dict, settings: dict) -> None:
     JOB["note"] = f"Filled in {n} of {len(want)}. The rest is not in the text, see the questions for the client." if n < len(want) else "All fields are filled in"
 
 
+def _written(d: dict) -> bool:
+    return bool(any(d["fields"].values()) or d["source"])
+
+
+def _do_study(d: dict, data: dict, settings: dict) -> None:
+    """What the client's customers ask, say and believe: from the client's links, the brief and the web. Only empty fields are filled in."""
+    c = client()
+    if not c:
+        raise BriefError("Choose a client first")
+    if not (c["links"] or c["niche"]["niche"] or _written(d)):
+        raise BriefError(f"Write one line about what {c['name']} does, or add their website to the client's card")
+    want = [(k, label) for k, label in NICHE if not c["niche"][k]]
+    if not want:
+        raise BriefError("Everything is filled in already. Clear a field to have it studied again.")
+    _step(f"Claude is studying the niche of {c['name']}, it can take a few minutes")
+    a = _asked(STUDY.format(fields="; ".join(f"{k} = {label}" for k, label in want), language=LANGUAGES[d["language"]], data=_DATA, client=_client_text(c), brief=_brief_text(d)), settings, web=True)
+    got = a.get("fields") if isinstance(a.get("fields"), dict) else {}
+    with _lock:
+        now = bk.niche(rb.WORK_DIR, c["name"])
+        for k, _ in want:
+            v = got.get(k)
+            v = _text("\n".join(map(str, v)) if isinstance(v, list) else v if isinstance(v, str) else "")
+            if v and not now.get(k):
+                now[k] = v
+        now["pages"] = [_text(x, 300) for x in (a["pages"] if isinstance(a.get("pages"), list) else []) if isinstance(x, str) and x.startswith("http")][:8]
+        if not now.get("niche"):
+            raise BriefError("Claude found nothing about this client. Write one line about what they do and try again.")
+        bk.set_niche(rb.WORK_DIR, c["name"], now)
+
+
 def _do_ideas(d: dict, data: dict, settings: dict) -> None:
-    if not (any(d["fields"].values()) or d["source"] or _text(data.get("wish"))):
-        raise BriefError("Write something in the brief first")
+    c = client()
+    if not (_written(d) or c and (c["links"] or c["niche"]["niche"]) or _text(data.get("wish"))):
+        raise BriefError("Write something in the brief first, or choose a client")
+    if c and (c["links"] or _written(d)) and not any(v for k, v in c["niche"].items() if k != "niche"):      # first ideas for this client
+        _do_study(d, data, settings)
+        c = client()
     social = d["mode"] == "social"
     _step("Claude is looking for ideas")
     a = _asked(IDEAS.format(
-        task="Offer 10 different ideas for short videos, using at least 3 kinds of hook." if social else "Offer 3 clearly different stories for one video. In every one closeness appears between other people or in another way.",
+        task="Offer 10 different ideas for short videos, the strongest first, using at least 3 kinds of hook." if social else "Offer 3 clearly different stories for one video. In every one closeness appears between other people or in another way.",
         kind="kind of hook" if social else "between whom closeness appears", text="what happens in the video, 1-2 sentences" if social else "bond, threat, turn and the moment itself, 3-5 sentences",
-        craft=_craft(d["mode"]), rules=_own(d["mode"]), language=LANGUAGES[d["language"]], data=_DATA, brief=_brief_text(d),
-        had="; ".join(x["title"] for x in d["ideas"]) or "none", wish=_text(data.get("wish"), 1000) or "none"), settings)
-    new = [{"id": _id(), "mode": d["mode"], "on": False, "title": _text(x.get("title"), 120) or "Untitled", "kind": _text(x.get("kind"), 80), "hook": _text(x.get("hook"), 400), "text": _text(x.get("text"), 2000), "why": _text(x.get("why"), 400)} for x in _list(a.get("ideas"))][:20]
+        craft=_craft(d["mode"]), rules=_own(d["mode"]), language=LANGUAGES[d["language"]], data=_DATA, brief=_brief_text(d), ideas=_craft("ideas"), client=_client_text(c),
+        niche="Build every idea on this client's niche: their customers' words, questions and wrong beliefs, the client's own themes and proof. Spread the ideas over the themes." if c else "",
+        had="; ".join([x["title"] for x in d["ideas"]] + _made_before(c)) or "none", wish=_text(data.get("wish"), 1000) or "none"), settings)
+    new = [{"id": _id(), "mode": d["mode"], "on": False, "title": _text(x.get("title"), 120) or "Untitled", "theme": _text(x.get("theme"), 80), "kind": _text(x.get("kind"), 80), "hook": _text(x.get("hook"), 400), "text": _text(x.get("text"), 2000), "why": _text(x.get("why"), 400)} for x in _list(a.get("ideas"))][:20]
     if not new:
         raise BriefError("Claude's answer could not be read. Try again.")
     with _lock:
@@ -786,7 +951,7 @@ def _write(d: dict, mode: str, seconds: int, idea: str, now: str, wish: str, set
     wpm = pace()["wpm"]
     a = _asked(SCRIPT.format(seconds=seconds, wpm=wpm, words=round(seconds * wpm / 60), craft=_craft(mode), rules=_own(mode), language=LANGUAGES[d["language"]], parts=", ".join(dict.fromkeys(PARTS[mode])) + " (or the parts named in the editor's own rules)",
                              hooks='"hooks": 5 openings of different kinds, the best one is also the "say" of the first scene.' if mode == "social" else '"hooks": 2-3 other ways to open the video.',
-                             data=_DATA, brief=_brief_text({**d, "mode": mode}), idea=idea or "none", now=now, wish=wish or "none"), settings)
+                             data=_DATA, client=_client_text(client()), brief=_brief_text({**d, "mode": mode}), idea=idea or "none", now=now, wish=wish or "none"), settings)
     s = _script({**{k: a.get(k) for k in ("title",)}, "hooks": a["hooks"] if isinstance(a.get("hooks"), list) else [], "scenes": _list(a.get("scenes")), "mode": mode, "seconds": seconds})
     if not s["scenes"]:
         raise BriefError("Claude's answer could not be read. Try again.")
@@ -880,7 +1045,7 @@ def _do_link(d: dict, data: dict, settings: dict) -> None:
     JOB["note"] = f"Claude found {n} more" if n else "Claude found nothing more: these scenes are not in the footage"
 
 
-DO = {"fill": _do_fill, "ideas": _do_ideas, "script": _do_script, "hooks": _do_hooks, "scene": _do_scene, "link": _do_link}
+DO = {"fill": _do_fill, "study": _do_study, "ideas": _do_ideas, "script": _do_script, "hooks": _do_hooks, "scene": _do_scene, "link": _do_link}
 
 
 def ask_ai(what: str, data: dict, settings: dict) -> None:
@@ -917,7 +1082,7 @@ def state() -> dict:
     d.pop("links", None)
     for s in d["scripts"]:
         s["undo"] = bool(s.pop("prev", None))
-    return {**d, "folder": _folder(), "job": dict(JOB), "form": [{"key": k, "label": label} for k, modes, label, _ in FIELDS if d["mode"] in modes], "questions": questions(d), "rules": rules(), "pace": pace(),
+    return {**d, "folder": _folder(), "job": dict(JOB), "form": [{"key": k, "label": label} for k, modes, label, _ in FIELDS if d["mode"] in modes], "questions": questions(d), "rules": rules(), "client": client(), "about": [{"key": k, "label": label} for k, label in NICHE], "pace": pace(),
             "list": shots(d), "parts": list(dict.fromkeys(PARTS[d["mode"]])), "hook_kinds": HOOKS, "length": LENGTH}
 
 
@@ -943,6 +1108,8 @@ def handle(what: str, data: dict, settings: dict) -> tuple:
             return {"error": "Claude is still writing. Wait for it to finish or stop it."}, 409
         elif what == "set":
             set_values(data)
+        elif what == "niche":
+            set_niche(data.get("client", ""), data.get("set") or {})
         elif what == "rules":
             set_rules(data.get("mode", ""), data.get("text", ""))
         elif what == "idea":
@@ -958,7 +1125,7 @@ def handle(what: str, data: dict, settings: dict) -> tuple:
         elif what == "shot":
             set_shot(data.get("script", ""), data.get("id", ""), data.get("set") or {})
         elif what == "export":
-            return export(data.get("what", ""), data.get("id", "")), 200
+            return export(data.get("what", ""), data.get("id", ""), data.get("as") or "docx"), 200
         elif what == "match":
             m = match()
             return {k: m[k] for k in ("scenes", "heard")} | {"found": len(m["use"]), "free": len(m["free"])}, 200

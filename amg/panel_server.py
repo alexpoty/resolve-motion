@@ -279,7 +279,7 @@ NO_PROJECT_POST = ("/api/titles", "/api/selects", "/api/brief", "/api/upload", "
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.17"
+    server_version = "ResolveMotion/0.0.18"
 
     def log_message(self, *a):  # quiet
         pass

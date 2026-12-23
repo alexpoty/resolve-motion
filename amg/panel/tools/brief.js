@@ -11,6 +11,7 @@
   .brief-root textarea, .brief-side textarea { width:100%; box-sizing:border-box; display:block; background:#1e1e1e; color:#f4f4f4; border:1px solid transparent; border-radius:10px; padding:10px 12px; font:inherit; line-height:1.45; resize:vertical; min-height:44px; }
   .brief-side textarea { background:#2a2a2a; } .brief-root textarea:focus, .brief-side textarea:focus { outline:0; border-color:#8a8a8a; } .brief-root input:not([type=checkbox]), .brief-root select { background:#1e1e1e; }
   .brief-paste { background:#1e1e1e; border-radius:14px; padding:14px; margin-bottom:28px; } .brief-paste textarea { background:#2a2a2a; min-height:120px; margin-bottom:12px; } .brief-paste .brief-dim { flex:1; }
+  .brief-client { background:#1e1e1e; border-radius:14px; padding:14px; margin-bottom:28px; } .brief-client textarea { background:#2a2a2a; }
   .brief-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:18px 20px; } .brief-fields label { display:block; } .brief-fields span { display:block; margin-bottom:7px; font-weight:500; }
   .brief-ideas { display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:14px; } .brief-idea { background:#1e1e1e; border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:8px; }
   .brief-idea textarea, .brief-idea input:not([type=checkbox]) { background:#1e1e1e; border-radius:8px; padding:6px 8px; margin:0 -8px; width:calc(100% + 16px); min-height:0; resize:none; overflow:hidden; } .brief-idea textarea:hover, .brief-idea input:not([type=checkbox]):hover, .brief-idea textarea:focus, .brief-idea input:not([type=checkbox]):focus { background:#2a2a2a; }
@@ -40,7 +41,7 @@
   const ai = (what, label, more = "", title = "One request to Claude") => `<button class="btn needs-ai" data-ai="${what}" ${more} title="${title}">${star}${label}</button>`;
   const clock = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
   const many = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, plus = o => `<option value="">${o}</option>`;
-  let M, D, S = null, F = null, step = "", cur = "", shown = false, timer = 0, msg = "", bad = false, undo = false, openings = false;
+  let M, D, S = null, F = null, step = "", cur = "", shown = false, timer = 0, msg = "", bad = false, undo = false, openings = false, about = false;
   const m = q => M.querySelector(q), d = q => D.querySelector(q);
   const script = () => S.scripts.find(x => x.id === cur) || S.scripts[0];
 
@@ -72,6 +73,7 @@
   function done(j) {
     j.error ? say(j.error, true) : say(j.note || "");
     if (j.what === "link") footage();
+    if (j.what === "study" && !j.error) { about = true; draw(S); }
   }
   async function claude(what, body) {
     const r = await send("ai", { what, ...body });
@@ -99,16 +101,23 @@
   }
   const pBrief = () => `<div class="brief-paste"><textarea data-k="source" aria-label="Client's text" placeholder="Paste the client's brief, a chat or your notes from the call">${esc(S.source)}</textarea>
       <div class="brief-row"><button class="btn" data-do="file">Add a file</button>${ai("fill", "Fill in the fields")}<span class="brief-dim">${S.files.length ? esc(S.files.join(", ")) : "PDF, Word or text, you can also drop it here"}</span></div></div>
+    ${pClient()}
     <div class="brief-fields">${S.form.map(f => `<label><span>${esc(f.label)}</span><textarea data-k="f_${f.key}" data-field="${f.key}" data-grow rows="2">${esc(S.fields[f.key] || "")}</textarea></label>`).join("")}</div>
     <div class="brief-row" style="margin-top:24px"><button class="btn primary" data-step="ideas">Next: ideas</button><button class="btn" data-do="new">Straight to a script</button></div>`;
 
+  const known = c => c && S.about.some(f => f.key !== "niche" && c.niche[f.key]);
+  const pClient = () => { const c = S.client; if (!c) return `<div class="brief-client brief-row"><span class="brief-dim" style="flex:1">Choose a client, and ideas and scripts are built around their niche.</span><button class="btn" data-do="clients">Choose a client</button></div>`;
+    return `<div class="brief-client"><div class="brief-row"><div style="flex:1;min-width:200px"><h3>${esc(c.name)}</h3><div class="brief-dim">${known(c) ? "Ideas and scripts are built around this niche, in all projects of this client." : c.links.length ? "The niche is not studied yet." : "Write what they do, or add their website to the client's card."}</div></div>
+      ${ai("study", known(c) ? "Fill in the rest" : "Study the niche", "", "One longer request: Claude reads the client's website and searches the web")}<button class="btn" data-do="niche" aria-expanded="${about}">${about ? "Hide" : "Open"}</button></div>
+      ${about ? `<div class="brief-fields" style="margin-top:16px">${S.about.map(f => `<label><span>${esc(f.label)}</span><textarea data-k="n_${f.key}" data-niche="${f.key}" data-grow rows="2">${esc(c.niche[f.key])}</textarea></label>`).join("")}</div>${c.pages.length ? `<div class="brief-dim" style="margin-top:12px;overflow-wrap:anywhere">Read: ${c.pages.map(esc).join(", ")}</div>` : ""}` : ""}</div>`; };
+
   const pIdeas = () => {
     const on = S.ideas.filter(x => x.on), get = ai("ideas", S.ideas.length ? "Get more ideas" : "Get ideas", "", S.mode === "social" ? "One request to Claude, 10 ideas" : "One request to Claude, 3 stories");
-    if (!S.ideas.length) return `<div class="brief-none"><h2>No ideas yet</h2><div class="brief-dim">Write your own, or let Claude offer ${S.mode === "social" ? "10 short videos" : "3 different stories"} from the brief. Claude starts only when you press the button.</div><div class="brief-row"><button class="btn primary" data-do="idea">Add my idea</button>${get}</div></div>`;
+    if (!S.ideas.length) return `<div class="brief-none"><h2>No ideas yet</h2><div class="brief-dim">Write your own, or let Claude offer ${S.mode === "social" ? "10 short videos" : "3 different stories"} ${S.client ? `for ${esc(S.client.name)} and their niche` : "from the brief"}. Claude starts only when you press the button.${S.claude && S.client && !known(S.client) ? " The first time it also studies the niche, that is 2 requests." : ""}</div><div class="brief-row"><button class="btn primary" data-do="idea">Add my idea</button>${get}</div></div>`;
     return `<div class="brief-head"><h2>${many(S.ideas.length, "idea")}</h2>${on.length ? ai("write", `Write ${many(on.length, "script")}`, "", `${many(on.length, "request")} to Claude`) : ""}${get}<button class="btn" data-do="idea">Add my idea</button></div>
       <div class="brief-ideas">${S.ideas.map(x => `<div class="brief-idea" data-idea="${x.id}"><input class="t" data-k="t_${x.id}" data-i="title" value="${esc(x.title)}" placeholder="Title" aria-label="Title">
         <textarea data-k="h_${x.id}" data-i="hook" data-grow rows="1" placeholder="First line" aria-label="First line">${esc(x.hook)}</textarea><textarea data-k="x_${x.id}" data-i="text" data-grow rows="1" placeholder="What happens" aria-label="What happens">${esc(x.text)}</textarea>
-        ${x.kind || x.why ? `<div class="brief-dim">${esc([x.kind, x.why].filter(Boolean).join(". "))}</div>` : ""}
+        ${x.theme || x.kind || x.why ? `<div class="brief-dim">${esc([x.theme, x.kind, x.why].filter(Boolean).join(". "))}</div>` : ""}
         <div class="brief-row"><label class="brief-row needs-ai" title="Choose several, then write them in one go"><input type="checkbox" data-pick="${x.id}"${x.on ? " checked" : ""}>Choose</label><button class="btn" data-do="new" data-id="${x.id}">Write it myself</button><button class="brief-x" data-do="noidea" data-id="${x.id}" aria-label="Delete idea">✕</button></div></div>`).join("")}</div>`;
   };
 
@@ -122,7 +131,7 @@
     const places = [...new Set(S.scripts.flatMap(x => x.scenes.flatMap(y => y.shots.map(z => z.place))).filter(Boolean))]; let t = 0;
     return tabs() + `<datalist id="brief_places">${places.map(p => `<option value="${esc(p)}">`).join("")}</datalist><datalist id="brief_parts">${S.parts.map(p => `<option value="${p}">`).join("")}</datalist>
       <div class="brief-head"><input class="brief-title" data-k="title" value="${esc(s.title)}" aria-label="Title of the script"><span id="brief_total">${timeText(s)}</span></div>
-      <div class="brief-row" style="margin-bottom:18px"><button class="btn primary" data-do="word" data-id="${s.id}">Save as Word</button>${ai("script", "Rewrite")}<button class="btn" data-do="openings" aria-expanded="${openings}">Openings${s.hooks.length ? ` (${s.hooks.length})` : ""}</button>
+      <div class="brief-row" style="margin-bottom:18px"><button class="btn primary" data-do="save" data-as="pdf" data-id="${s.id}">Save PDF</button><button class="btn" data-do="save" data-as="docx" data-id="${s.id}">Word</button>${ai("script", "Rewrite")}<button class="btn" data-do="openings" aria-expanded="${openings}">Openings${s.hooks.length ? ` (${s.hooks.length})` : ""}</button>
         ${s.undo ? `<button class="btn" data-act="undo">Undo Claude's change</button>` : ""}<span style="flex:1"></span><button class="brief-x" data-act="up" aria-label="Earlier in the list"${s === S.scripts[0] ? " disabled" : ""}>←</button><button class="brief-x" data-act="down" aria-label="Later in the list"${s === S.scripts[S.scripts.length - 1] ? " disabled" : ""}>→</button><button class="brief-x" data-act="copy">Duplicate</button><button class="brief-x" data-act="delete">Delete</button></div>
       ${openings ? `<div class="brief-open"><div class="brief-row"><h3 style="flex:1">Other ways to open it</h3>${ai("hooks", "5 more openings")}<select id="brief_kinds" style="width:auto" aria-label="Add an opening from a pattern">${plus("Add from a pattern…")}${S.hook_kinds.map(([k, x]) => `<option value="${esc(x)}">${esc(k)}: ${esc(x)}</option>`).join("")}</select></div>
         ${s.hooks.map((h, i) => `<p><textarea data-k="hook_${i}" data-hook="${i}" data-grow rows="1" aria-label="Opening ${i + 1}">${esc(h)}</textarea><button class="btn" data-usehook="${i}"${s.scenes[0]?.say === h ? " disabled" : ""}>${s.scenes[0]?.say === h ? "In use" : "Use"}</button><button class="brief-x" data-nohook="${i}" aria-label="Delete opening">✕</button></p>`).join("") || `<div class="brief-dim">Film several openings of one video and keep the best one.</div>`}</div>` : ""}
@@ -138,7 +147,7 @@
     if (!S.list.length) return `<div class="brief-none"><h2>No shots yet</h2><div class="brief-dim">The shot list builds itself from the scripts, sorted by place.</div><button class="btn primary" data-step="script">Go to the scripts</button></div>`;
     const by = new Map(); for (const x of S.list) { const k = x.place.toLowerCase(); by.has(k) ? by.get(k).push(x) : by.set(k, [x]); }
     const n = S.list.filter(x => x.done).length;
-    return `<div class="brief-head"><h2>${n} of ${S.list.length} filmed</h2><button class="btn primary" data-do="wordshots">Save as Word</button></div>` + [...by.values()].map(g => `<h3>${esc(g[0].place || "Any place")}</h3><table class="brief-list"><tbody>${g.map(x => `<tr class="${x.done ? "done" : ""}" data-of="${x.script}" data-id="${x.id}">
+    return `<div class="brief-head"><h2>${n} of ${S.list.length} filmed</h2><button class="btn" data-do="save" data-as="docx">Word</button><button class="btn primary" data-do="save" data-as="pdf">Save PDF</button></div>` + [...by.values()].map(g => `<h3>${esc(g[0].place || "Any place")}</h3><table class="brief-list"><tbody>${g.map(x => `<tr class="${x.done ? "done" : ""}" data-of="${x.script}" data-id="${x.id}">
       <td style="width:28px"><input type="checkbox" data-t="done"${x.done ? " checked" : ""} aria-label="${x.code} is filmed"></td><td style="width:86px"><button class="brief-x" data-goto="${x.script}" title="${esc(x.title)}" style="padding:0">${x.code}</button></td><td style="width:120px">${x.kind}-roll${x.size ? ", " + x.size.toLowerCase() : ""}</td>
       <td><div>${esc(x.what || (x.kind === "A" ? "Speaker" : ""))}</div>${x.kind === "A" && x.say ? `<div class="brief-dim">${esc(x.say)}</div>` : ""}</td><td style="width:210px"><input data-t="props" data-k="pr_${x.id}" value="${esc(x.props)}" placeholder="Props, people" aria-label="Props, people"></td><td style="width:112px"><label class="brief-row brief-dim"><input type="checkbox" data-t="optional"${x.optional ? " checked" : ""}>If time</label></td></tr>`).join("")}</tbody></table>`).join("");
   }
@@ -206,7 +215,9 @@
         if (x.do === "idea") { const r = await send("idea", { title: "" }); if (!r.error) { const t = m(`[data-k="t_${r.idea}"]`); t.scrollIntoView({ block: "center" }); t.focus(); } return; }
         if (x.do === "noidea") { const r = await send("idea", { id: x.id, delete: true }); if (!r.error) { msg = "Deleted."; undo = true; drawMsg(); } return; }
         if (x.do === "restore") return send("restore", {});
-        if (x.do === "word" || x.do === "wordshots") return saved(await send("export", { what: x.do === "word" ? "script" : "shots", id: x.id }));
+        if (x.do === "save") return saved(await send("export", { what: x.id ? "script" : "shots", id: x.id, as: x.as }));
+        if (x.do === "clients") return Hub.open("clients");
+        if (x.do === "niche") { about = !about; await flush(); return draw(S); }
         if (x.do === "openings") { openings = !openings; return draw(S); }
         if (x.do === "selects") return Hub.open("selects");
         if (x.do === "use") { const r = await send("use", {}); if (!r.error) { say(`Selects follow the script now: ${many(r.lines, "line")}`); Hub.open("selects"); } return; }
@@ -225,6 +236,7 @@
         const t = e.target, x = t.dataset, v = t.value; if (!S) return;
         if (x.grow !== undefined) { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; }
         if (x.k === "source") { S.source = v; return later("source", "set", () => ({ source: S.source })); }
+        if (x.niche) { S.client.niche[x.niche] = v; return later("n_" + x.niche, "niche", { client: S.client.name, set: { [x.niche]: v } }); }
         if (x.field) { S.fields[x.field] = v; return later("f_" + x.field, "set", { fields: { [x.field]: v } }); }
         if (x.i) { const i = S.ideas.find(y => y.id === t.closest("[data-idea]").dataset.idea); i[x.i] = v; return later("i_" + i.id, "idea", () => ({ id: i.id, title: i.title, hook: i.hook, text: i.text })); }
         if (x.t === "props") { const r = t.closest("tr").dataset, sh = S.scripts.find(y => y.id === r.of).scenes.flatMap(y => y.shots).find(y => y.id === r.id); sh.props = v; return later("pr_" + r.id, "shot", { script: r.of, id: r.id, set: { props: v } }); }

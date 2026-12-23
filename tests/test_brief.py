@@ -3,7 +3,7 @@ import io, json, os, sys, tempfile, threading, time, urllib.error, urllib.parse,
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_all import FakeResolve  # noqa: E402  (sets the work folder of the tests)
-from amg import brief as b, checklist, engines, intake, panel_server as ps, projects, resolve_bridge as rb, selects  # noqa: E402
+from amg import brand as bk, brief as b, checklist, engines, intake, panel_server as ps, projects, resolve_bridge as rb, selects  # noqa: E402
 
 H = lambda what, /, **data: b.handle(what, data, {"ai": "on"})
 
@@ -21,7 +21,8 @@ def setup(tree=True):
 
 def answers(monkeypatch, *replies):
     asked, left = [], list(replies)
-    def ask(prompt, settings, stop=None):
+    def ask(prompt, settings, stop=None, web=False):
+        ask.web = web
         asked.append(prompt); r = left.pop(0)
         if isinstance(r, Exception): raise r
         return "Here you are:\n```json\n" + json.dumps(r) + "\n```"
@@ -98,9 +99,39 @@ def test_claude_only_on_request(monkeypatch):
     assert H("script_do", id=sid, do="undo")[0]["scripts"][0]["scenes"][0]["say"] == "One?"
     assert run("hooks", script=sid)["scripts"][0]["hooks"] == ["One?", "Two?", "Three?"] and len(asked) == 7
     assert "switched off" in b.handle("ai", {"what": "ideas"}, {"ai": "off"})[0]["error"] and len(asked) == 7
-    monkeypatch.setattr(engines, "ask", lambda p, s, stop: stop.wait(5) and "")
+    monkeypatch.setattr(engines, "ask", lambda p, s, stop, **k: stop.wait(5) and "")
     H("ai", what="ideas"); assert H("set", mode="story")[1] == 409 and H("ai", what="ideas")[1] == 400
     H("stop"); time.sleep(.1); assert not b.busy() and b.JOB["note"] == "Stopped"
+
+
+def test_ideas_follow_the_clients_niche(monkeypatch):
+    first = setup(); W = rb.WORK_DIR
+    bk.save(W, "Smile Clinic", {"sources": {"site": "smile.example"}}); bk.activate(W, "Smile Clinic"); projects.update(client="Smile Clinic")
+    try:
+        film(("Old video", [], ["x"])); setup(); projects.update(client="Smile Clinic")
+        study = {"fields": {"niche": "Dentist", "words": ["I am afraid of the drill"], "themes": "Fear"}, "pages": ["https://smile.example", "junk"]}
+        asked = answers(monkeypatch, study, {"ideas": [{"title": "A", "theme": "Fear"}]}, {"ideas": [{"title": "B"}]}, SCRIPT)
+        st = run("ideas")      # a client is enough, the brief is empty; the first time the niche is studied too
+        assert len(asked) == 2 and "Link: smile.example" in asked[0] and "afraid of the drill" in asked[1] and "Old video" in asked[1] and st["ideas"][0]["theme"] == "Fear"
+        assert st["client"]["niche"]["words"] == "I am afraid of the drill" and st["client"]["pages"] == ["https://smile.example"]
+        H("niche", client="Smile Clinic", set={"words": "Mine"}); assert H("niche", client="Other", set={"words": "x"})[1] == 400
+        H("set", mode="story"); st = run("ideas"); assert len(asked) == 3 and "Kama Muta" in asked[2] and "Mine" in asked[2]
+        run("script", ideas=[st["ideas"][0]["id"]]); assert "Fear" in asked[3]
+        bk.rename(W, "Smile Clinic", "Smile"); assert b.client()["niche"]["words"] == "Mine" and not bk.niche(W, "Smile Clinic") and "Smile Clinic" not in bk.list_brands(W)
+        assert "_niche" not in bk.list_brands(W); bk.delete(W, "Smile"); assert not bk.niche(W, "Smile") and b.client() is None
+    finally: bk.activate(W, "Default") if "Default" in bk.list_brands(W) else bk.activate(W, bk.DEFAULT["name"])
+    assert "or choose a client" in run("ideas")["job"]["error"] and first
+
+
+def test_pdf_to_print():
+    from pypdf import PdfReader
+    setup(); H("set", language="ru"); film(("Колено и бедро", ["Ещё начало"], ["Привет, это колено", "Очень длинно " * 300]))
+    sid = b.load()["scripts"][0]["id"]
+    d = b.load(); d["scripts"][0]["scenes"][0]["shots"] = [b._shot({"what": f"Кадр {i}", "place": "Зал" if i % 2 else "Улица"}) for i in range(20)]; b.save(d)
+    for what in ("script", "shots"):
+        r, code = b.handle("export", {"what": what, "id": sid, "as": "pdf"}, {}); assert code == 200 and r["file"].endswith(".pdf"), r
+        text = "\n".join(p.extract_text() for p in PdfReader(r["path"]).pages); assert "Привет, это колено" in text and "Кадр 19" in text and "2 / " in text
+    assert b.handle("export", {"what": "shots", "as": "exe"}, {})[1] == 400
 
 
 def heard(*said):
