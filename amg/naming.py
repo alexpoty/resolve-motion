@@ -1,5 +1,5 @@
 """One short scheme for timeline names: <project>[_<PART>]_<STAGE>[_<EXTRA>][_V2],
-for example WorldGym_A_ROLL_SELECTS, WorldGym_A_ROLL_SELECTS_FX3 (project), Patella_ROUGH_CUT (video in it).
+for example CityGym_A_ROLL_SELECTS, CityGym_A_ROLL_SELECTS_FX3 (project), Patella_ROUGH_CUT (video in it).
 A simple video keeps the one timeline the user names by hand."""
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ _DATE = r"\d{1,4}[.\-/]\d{1,2}[.\-/]\d{1,4}|(?<!\d)(?:19|20)\d\d(?!\d)"
 
 
 def shorten(name: str) -> str:
-    """[46]_BrandonHibbs_EliteHP_2026 -> BrandonHibbs, 08-01-2027-Patella tendon rehab -> Patella"""
+    """[46]_JohnSmith_FitLab_2026 -> JohnSmith, 08-01-2027-Patella tendon rehab -> Patella"""
     s = re.sub(_DATE, " ", re.sub(r"^\s*[\[(#]\s*\d+\s*[\])]?", " ", name))
     words = [w for w in re.split(r"[\s_\-]+", re.sub(r"[^\w\s\-]", " ", s)) if w]
     out = words[:1]
@@ -26,7 +26,7 @@ def shorten(name: str) -> str:
 
 
 def parse_folder(name: str) -> dict | None:
-    """The user's project folders: [49]_BrandonHibbs_WorldGym_2026 -> client BrandonHibbs, topic WorldGym."""
+    """The user's project folders: [49]_JohnSmith_CityGym_2026 -> client JohnSmith, topic CityGym."""
     m = re.fullmatch(r"\s*(?:[\[(#]\s*\d+\s*[\])]?|\d+(?=_))[\s_]*(.+)", name)
     if not m:
         return None

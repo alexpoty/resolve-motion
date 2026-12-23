@@ -1142,7 +1142,7 @@ def build(what: str, by: str = "", split: bool = False, into: dict | None = None
     for g, note, part in (sets if split else whole):
         if by == "source":
             name = naming.timeline_name("SELECTS", kind, "" if re.sub(r"[\s-]+", "_", g).upper().endswith(kind) else g)
-        else:       # WorldGym_DAY01_A_ROLL_SELECTS, WorldGym_KNEE_EXERCISES_SELECTS
+        else:       # CityGym_DAY01_A_ROLL_SELECTS, CityGym_KNEE_EXERCISES_SELECTS
             name = naming.timeline_name("SELECTS", "_".join(x for x in (g, "" if by == "topic" and g and what == "speech" else kind) if x))
         tl = _timeline(p, name, home, setup, [_cut(items[i], clips[i], a, b) for i, a, b, _ in part])
         # Resolve returns video and sound items of a clip separately: places come from the video track

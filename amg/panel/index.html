@@ -1028,7 +1028,7 @@ function readSubs(d) {
 // motion blur 0 / 1 / 2; the server says it knows it by sending "blur", the value a graphic has by default
 let blurDefault = null;
 function blurField(d) {
-  if (blurDefault === null || d.template === "Cut") return "";
+  if (blurDefault === null || ["Cut", "Shot"].includes(d.template)) return "";
   const v = Number(d.props.blur ?? blurDefault);
   return `<label class="f">Motion blur</label><div class="seg" id="pblur">${["Off", "Film", "Strong"].map((l, i) => `<button data-v="${i}" class="${i === v ? "on" : ""}" aria-pressed="${i === v}">${l}</button>`).join("")}</div>`;
 }
