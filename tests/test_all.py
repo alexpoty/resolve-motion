@@ -155,6 +155,7 @@ class FakeMP:
     def __init__(self, tl): self.tl, self.root, self.cur = tl, FakeFolder("Master"), None
     def GetRootFolder(self): return self.root
     def AddSubFolder(self, parent, n): f = FakeFolder(n); parent.subs.append(f); return f
+    def DeleteFolders(self, fs): self.root.subs = [x for x in self.root.subs if x not in fs]; return True
     def MoveClips(self, clips, to):
         def drop(f):
             f.clips = [c for c in f.clips if c not in clips]
