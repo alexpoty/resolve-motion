@@ -18,14 +18,16 @@ def sound(path, sec):
 
 
 def files(root):
-    return sorted(os.path.relpath(os.path.join(b, f), root) for b, _, fs in os.walk(root) for f in fs if projects.META not in b)
+    return sorted(os.path.relpath(os.path.join(b, f), root) for b, _, fs in os.walk(root) for f in fs if "Hub" not in b and "04_GRAPHICS/TL" not in b)
 
 
-def setup(structure=True):
+def setup():
     rb._resolve = FakeResolve(); it._next_import[0] = 0; it._sizes.clear(); it.grab_stop()
     root = os.path.realpath(tempfile.mkdtemp())
+    for t, subs in it.TEMPLATE.items():
+        for x in subs or [""]: os.makedirs(os.path.join(root, t, x), exist_ok=True)
     projects.create(root)
-    if structure: it.make_folders()
+    it.make_bins()
     return root, rb.project().GetMediaPool()
 
 
@@ -37,13 +39,19 @@ def bins(mp):
     walk(mp.root, []); return out
 
 
-def test_structure_on_disk_and_in_resolve():
-    root, mp = setup(False)
-    os.makedirs(os.path.join(root, "02_Audio", "Music")); mp.AddSubFolder(mp.root, "01_VIDEO")
-    r = it.make_folders()
-    assert "02_AUDIO" not in r["made"] and os.path.join("02_Audio", "SFX") in r["made"] and os.path.isdir(os.path.join(root, "00_ADMIN", "Edit Notes"))
-    assert sum(f.n == "01_VIDEO" for f in mp.root.subs) == 1 and "02_AUDIO/MUSIC" in bins(mp) and r["bins"] > 20
-    assert it.make_folders() == {"made": [], "bins": 0}
+def test_project_file_lives_in_admin_and_bins_repeat_the_folders():
+    root, mp = setup()
+    assert os.path.exists(f"{root}/00_ADMIN/Hub/project.json") and not os.path.exists(f"{root}/.motion")
+    b = bins(mp)
+    assert "02_AUDIO/MUSIC" in b and "07_EXPORTS/SOCIAL" in b and not any("Hub" in x for x in b) and it.make_bins() == {"bins": 0}
+    os.makedirs(f"{root}/01_VIDEO/fx3"); os.makedirs(f"{root}/from client")
+    assert it.make_bins() == {"bins": 1} and "01_VIDEO/fx3" in bins(mp) and "from client" not in bins(mp)
+    moved = root + "_moved"; os.rename(root, moved)
+    projects.open_folder(moved)
+    assert projects.active()["folder"] == moved and it.state()["media"] == moved
+    new = tempfile.mkdtemp(); os.makedirs(f"{new}/00_ADMIN"); pid = projects.active()["id"]
+    projects.duplicate(pid, new)
+    assert os.path.exists(f"{new}/00_ADMIN/Hub/project.json") and projects.active()["folder"] == new
 
 
 def test_loose_files_go_to_the_structure_and_back():
@@ -53,13 +61,13 @@ def test_loose_files_go_to_the_structure_and_back():
         put(root, n)
     before = files(root); pl = it.plan()
     assert files(root) == before and [x["name"] for x in pl["left"]] == ["x.zzz"]
-    assert it.sort_now()["moved"] == 11
+    assert it.sort_now()["moved"] == 10
     now = files(root)
     for f in ("02_AUDIO/MUSIC/Sunny day.wav", "02_AUDIO/SFX/door.wav", "02_AUDIO/VOICEOVER/VO_take1.wav", "01_VIDEO/C0001.MP4", "01_VIDEO/C0001M01.XML",
               "01_VIDEO/STOCK/pexels-city.mp4", "01_VIDEO/STILLS/photo.jpg", "04_GRAPHICS/LOGOS/client logo.png",
               "00_ADMIN/Video Scripts/Script v2.docx", "00_ADMIN/Project Docs/brief.pdf", "x.zzz", "half.mp4.part"):
         assert f in now, f
-    assert it.undo()["back"] == 11 and files(root) == before
+    assert it.undo()["back"] == 10 and files(root) == before
 
 
 def test_dropped_folders():
@@ -75,7 +83,7 @@ def test_dropped_folders():
     assert not os.path.exists(f"{root}/from client") and not os.path.exists(f"{root}/Music")
     it.import_tick(); b = bins(mp)
     assert b["01_VIDEO/fx3"] == ["C1.MP4"] and b["01_VIDEO/fx3/day2"] == ["C2.MP4"] and b["01_VIDEO/A7"] == ["C9.MP4"]
-    assert b["02_AUDIO/MUSIC"] == ["song.wav"] and b["02_AUDIO/MUSIC/Album"] == ["b.wav"] and "TL" not in b
+    assert b["02_AUDIO/MUSIC"] == ["song.wav"] and b["02_AUDIO/MUSIC/Album"] == ["b.wav"]
     r = it.undo()  # imported: they stay, or the clips would go offline
     assert os.path.exists(f"{root}/01_VIDEO/fx3/C1.MP4") and "fx3" in r["in_use"] and os.path.exists(f"{root}/from client/deep/doc.pdf")
 
@@ -84,7 +92,7 @@ def test_used_files_never_move():
     root, mp = setup()
     a, b = put(root, "used.mp4"), put(root, "cam", "used2.mp4"); put(root, "seq_001.png"); put(root, "free.mp4")
     mp.SetCurrentFolder(mp.root); mp.ImportMedia([a, b, f"{root}/seq_[001-009].png"])
-    d = os.path.join(root, projects.META, "previews"); g = put(root, "inmotion.jpg")
+    d = os.path.join(root, "00_ADMIN", "Hub", "previews"); g = put(root, "inmotion.jpg")
     projects._write(os.path.join(d, "drafts.json"), [{"id": "1", "props": {"source": g}}])
     r = it.sort_now()
     assert r["moved"] == 1 and {x["name"]: x["why"] for x in r["left"]} == {"used.mp4": "used in Resolve", "cam": "used in Resolve",
@@ -158,8 +166,8 @@ def test_import_waits_for_the_right_project():
 
 
 def test_routes():
-    root, _ = setup(False); saved = {}
+    root, _ = setup(); saved = {}
     h = lambda what, data={}, busy=False: it.handle(what, data, {"downloads_dir": tempfile.gettempdir()}, saved.update, busy)
-    assert h("structure")[0]["made"] and h("plan")[1] == 200 and h("sort", busy=True)[1] == 409 and h("nope")[1] == 404
+    assert h("bins")[1] == 200 and h("plan")[1] == 200 and h("sort", busy=True)[1] == 409 and h("nope")[1] == 404
     assert h("grab", {"on": True, "url": "file:///etc"})[1] == 400 and h("grab", {"on": True, "url": "artlist.io"})[1] == 200
     assert saved["grab_site"] == "https://artlist.io" and it.GRAB["on"] and h("grab", {})[1] == 200 and not it.GRAB["on"]

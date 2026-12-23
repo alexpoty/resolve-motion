@@ -8,6 +8,7 @@
     .files-row > span:first-child { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .files-row > .hint { max-width:55%; text-align:right; }
     .files-check { display:flex; gap:8px; align-items:center; margin:8px 0; } .files-check input { width:auto; }
+    [data-f=check] .files-row { color:var(--dim); } [data-f=check] .files-ok { color:var(--text); }
     .files-path { word-break:break-all; } .files-list { max-height:42vh; overflow:auto; }
     .files-chips { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; } .files-line { display:flex; gap:8px; align-items:center; margin:8px 0; }`;
   const files = (n, w = "file") => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -41,13 +42,13 @@
     : `Moved ${files(r.moved, "item")}.` + (r.errors.length ? " Not moved: " + r.errors.join("; ") : "");
   const undone = r => `Put back ${files(r.back, "item")}.` + (r.in_use.length ? ` Already used, left in place: ${r.in_use.join(", ")}.` : "")
     + (r.failed.length ? ` Could not put back: ${r.failed.join(", ")}.` : "");
-  const structured = r => (r.made.length ? `Created ${files(r.made.length, "folder")}` : "All folders are already there")
-    + (r.bins == null ? ". Resolve bins were skipped: open this video's project in Resolve and press it again." : r.bins ? ` and ${files(r.bins, "bin")} in Resolve.` : ".");
+  const binned = r => r.bins ? `Made ${files(r.bins, "bin")} in Resolve.` : "Resolve already has all the bins.";
 
   function main(el) {
     box = el;
     el.innerHTML = `<style>${css}</style><div class="files-page">
       <h2>Project files</h2><div class="hint files-path" data-f="root"></div>
+      <div data-f="check" style="margin-top:14px"></div>
       <div class="files-steps" data-f="steps"></div>
       <div data-f="note" role="status"></div><div data-f="state" class="hint"></div>
       <div class="files-list" data-f="list"></div>
@@ -79,16 +80,20 @@
     q(box, "root").textContent = s.media || "";
     q(box, "note").textContent = note;
     const steps = q(box, "steps"); steps.innerHTML = "";
-    if (!s.project) { q(box, "state").textContent = "Create or open a project first."; q(box, "list").innerHTML = ""; return; }
+    if (!s.project) { q(box, "state").textContent = "Create or open a project first."; q(box, "list").innerHTML = q(box, "check").innerHTML = ""; return; }
     if (s.found) {
-      steps.append(button("Create structure", () => run("structure", {}, structured), !s.structured));
-      const sort = button("Sort files…", look, s.structured); sort.disabled = !s.loose; steps.append(sort);
+      const bins = button("Set up Resolve bins", () => run("bins", {}, binned), s.bins_missing > 0); bins.disabled = !s.structured || s.bins_missing === 0; steps.append(bins);
+      const sort = button("Sort files…", look, !(s.bins_missing > 0)); sort.disabled = !s.loose; steps.append(sort);
     }
     steps.append(button("Change folder…", async () => { const p = await pick("Main folder of this video project", s.media); if (p) run("folder", { path: p }); }));
     if (s.undo) steps.append(button("Undo last sort", () => run("undo", {}, undone)));
-    q(box, "state").textContent = !s.found ? (s.error || "Folder not found. Connect the disk or change the folder.")
-      : [s.loose ? `${files(s.loose, "item")} to sort` : "Nothing to sort. Drop files or folders into the folder above.",
-         s.waiting ? `${files(s.waiting)} waiting for Resolve` : "", s.auto_note].filter(Boolean).join(" · ");
+    q(box, "state").textContent = !s.found ? (s.error || "Folder not found. Connect the disk or change the folder.") : s.auto_note || "";
+    const c = q(box, "check"); c.innerHTML = "";
+    if (s.found) [[s.structured, "Folder preset is in place", "Copy your folder preset into this folder"],
+      [s.bins_missing === 0, "Resolve has the same bins", s.bins_missing ? `${files(s.bins_missing, "bin")} missing in Resolve` : "Open this video's project in Resolve to check the bins"],
+      [s.sorted && !s.loose, "Everything is sorted", s.loose ? `${files(s.loose, "item")} to sort` : "Drop in the source files, in any order"],
+      [s.sorted && !s.waiting && !(s.failed || []).length, "Sorted files are in Resolve", s.waiting ? `${files(s.waiting)} waiting for Resolve` : (s.failed || []).length ? `${files(s.failed.length)} not taken by Resolve` : "Nothing imported yet"],
+    ].forEach(([ok, yes, no]) => { const d = document.createElement("div"); d.className = "files-row" + (ok ? " files-ok" : ""); d.innerHTML = `<span>${ok ? "✓" : "○"} ${esc(ok ? yes : no)}</span>`; c.append(d); });
     q(box, "auto").checked = !!s.auto; q(box, "res").checked = !!s.to_resolve;
     const list = q(box, "list"); list.innerHTML = "";
     (s.failed || []).forEach(f => list.append(row(f.name, f.why, button("Try again", () => run("retry")))));
@@ -111,7 +116,7 @@
     if (s.site && !made && !g.sites.some(x => x.url === s.site)) url.value = s.site;
     made = true;
     q(side, "on").checked = g.on; q(side, "all").checked = g.all; q(side, "dir").textContent = "Watches " + s.downloads;
-    q(side, "gstate").textContent = g.error || (g.on ? `On: new tracks go to “${s.project || "the open project"}”` : "Off");
+    q(side, "gstate").textContent = g.error || (g.on ? `Grabber is on: new tracks go to “${s.project || "the open project"}”` : "Grabber is off");
     const c = q(side, "caught"); c.innerHTML = "";
     (s.caught || []).forEach(x => c.append(row(x.name, x.in_resolve ? `${x.folder}, in Resolve` : `${x.folder}, waiting for Resolve`)));
   }

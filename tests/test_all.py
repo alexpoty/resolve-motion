@@ -637,7 +637,7 @@ def test_own_folder_structure_is_respected():
         for n in mine: os.makedirs(os.path.join(d, n))
         projects.create(d); srv.eg_caption("hi", 1, 2); r = srv.render_drafts()["results"][0]
         assert os.path.dirname(r["file"]) == os.path.join(d, "04_GRAPHICS", "TL"), r
-        assert sorted(os.listdir(d)) == [".motion", *mine] and sorted(os.listdir(os.path.dirname(r["file"])))[1:] == ["icons", "images"]
+        assert sorted(os.listdir(d)) == mine and os.path.exists(os.path.join(d, "00_ADMIN", "Hub", "project.json")) and sorted(os.listdir(os.path.dirname(r["file"])))[1:] == ["icons", "images"]
         it = lambda *a: type("I", (), {"GetMediaPoolItem": lambda s: FakeMPItem(os.path.join(d, *a))})()
         assert rb._is_ours(it("04_GRAPHICS", "TL", os.path.basename(r["file"]))) and rb._is_ours(it("04_GRAPHICS", "TL", "images", "a.png"))
         assert not rb._is_ours(it("04_GRAPHICS", "TITLES", "logo.mov")) and not rb._is_ours(it("01_VIDEO", "A001.mov"))

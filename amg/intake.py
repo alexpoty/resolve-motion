@@ -9,7 +9,7 @@ Rules that keep the user's work safe:
 - a file Resolve or Motion already uses is never moved (the clip would go offline)
 - existing folders are used first; a missing one is made only when nothing fits
 - nothing is overwritten, and every sort can be undone
-State lives in <Motion project>/.motion/files.json. Only the panel process writes it.
+State lives in files.json next to the project file (00_ADMIN/Hub or .motion). Only the panel process writes it.
 """
 from __future__ import annotations
 
@@ -168,7 +168,7 @@ def kind_of(path: str, downloaded: bool = False) -> str | None:
 
 # ------------------------------------------------------------------- state
 def _file(folder: str) -> str:
-    return os.path.join(folder, projects.META, "files.json")
+    return os.path.join(folder, projects.meta_dir(folder), "files.json")
 
 
 def _load(folder: str) -> dict:
@@ -252,29 +252,40 @@ def set_kind_folder(kind: str, path: str | None) -> None:
         _save(p["folder"], d)
 
 
-def make_folders() -> dict:
-    """The "Create structure" button: the standard folders on disk and the same bins in Resolve. What exists
-    under a similar name is left alone. {"made": folders, "bins": how many bins | None when Resolve is not ready}"""
+def _disk_structure(root: str) -> dict:
+    """{01_VIDEO: [A_ROLL, ...]} as it is on disk, without folders that were only dropped in."""
+    return {os.path.basename(t): [os.path.basename(x) for x in _subs(t) if not projects.exists_in(x) and os.path.basename(x) != "Hub"]
+            for t in _top_folders(root) if _is_structure(root, os.path.basename(t))}
+
+
+def make_bins() -> dict:
+    """The "Set up Resolve bins" button: bins that repeat the project's folders. The folders themselves come
+    from the user's own preset, nothing is made on disk."""
     p = _open_project()
     root = _need_media(p["folder"], _load(p["folder"]))
-    made = []
+    tree = _disk_structure(root)
+    if not tree:
+        raise IntakeError("This folder has no project structure yet. Copy your folder preset into it first.")
+    if not _right_resolve_project(p):
+        raise IntakeError("Another project is open in Resolve. Open this video's project there first.")
+    _bins["at"] = 0.0
+    return {"bins": rb.make_bins(tree, _plain)}
 
-    def ensure(parent: str, name: str) -> str:
-        hit = next((n for n in os.listdir(parent) if _plain(n) == _plain(name) and os.path.isdir(os.path.join(parent, n))), None)
-        if hit:
-            return os.path.join(parent, hit)
-        os.mkdir(os.path.join(parent, name))
-        made.append(os.path.relpath(os.path.join(parent, name), root))
-        return os.path.join(parent, name)
-    for top, subs in TEMPLATE.items():
-        t = ensure(root, top)
-        for s in subs:
-            ensure(t, s)
-    try:
-        bins = rb.make_bins(TEMPLATE, _plain) if _right_resolve_project(p) else None
-    except Exception:
-        bins = None
-    return {"made": made, "bins": bins}
+
+_bins = {"at": 0.0, "key": None, "missing": None}
+
+
+def bins_missing(p: dict, root: str) -> int | None:
+    """For the checklist, asked every few seconds: looked up in Resolve at most every 15 s. None = can't tell."""
+    key = (p["id"], root)
+    if _bins["key"] != key or time.time() - _bins["at"] > 15:
+        try:
+            tree = _disk_structure(root)
+            n = rb.missing_bins(tree, _plain) if tree and _right_resolve_project(p) else None
+        except Exception:
+            n = None
+        _bins.update(at=time.time(), key=key, missing=n)
+    return _bins["missing"]
 
 
 # ------------------------------------------------------------ where to put
@@ -298,13 +309,13 @@ def _subs(folder: str) -> list:
 def _top_folders(root: str) -> list:
     """Folders of the media folder, without Motion's own."""
     mine = {"renders", "assets", "references"} if os.path.isdir(os.path.join(root, projects.META)) else set()
-    return [f for f in _subs(root) if os.path.basename(f) not in mine and not os.path.isdir(os.path.join(f, projects.META))]
+    return [f for f in _subs(root) if os.path.basename(f) not in mine and not projects.exists_in(f)]
 
 
 def _tree(root: str) -> list:
     """Folders of the structure, one and two levels down, upper ones first."""
     ok = [f for f in _top_folders(root) if _is_structure(root, os.path.basename(f)) and _plain(os.path.basename(f)) not in SKIP_FOLDERS]
-    return ok + [x for t in ok for x in _subs(t) if not os.path.isdir(os.path.join(x, projects.META))]
+    return ok + [x for t in ok for x in _subs(t) if not projects.exists_in(x)]
 
 
 def target_for(kind: str, root: str, d: dict, tree: list | None = None) -> str:
@@ -333,7 +344,8 @@ def used_by_motion() -> set:
     for folder in projects.known_folders():
         meta = projects._read(projects._meta_file(folder), {})
         for f in (os.path.join(projects._previews(folder, meta), "drafts.json"),
-                  os.path.join(folder, "references", "references.json")):
+                  os.path.join(folder, "references", "references.json"),
+                  os.path.join(folder, projects.meta_dir(folder), "references", "references.json")):
             out |= {_key(s) for s in _strings(projects._read(f, [])) if s.startswith("/")}
     return out
 
@@ -477,7 +489,7 @@ def _plan(p: dict, d: dict, only: list | None = None) -> dict:
         files = _files_in(path)
         if not files:
             return None
-        if any(projects.META in ds for _, ds, _ in os.walk(path)):
+        if any(projects.META in ds or os.path.basename(b) == "Hub" and "project.json" in fs for b, ds, fs in os.walk(path)):
             return left.append({"name": show(path), "path": path, "why": "holds a Motion project"})
         bundled = any(x.lower().endswith(BUNDLE) for _, ds, _ in os.walk(path) for x in ds)
         card = bool({x.lower() for _, ds, _ in os.walk(path) for x in ds} & (CARD - {"clip", "contents"})) \
@@ -485,7 +497,7 @@ def _plan(p: dict, d: dict, only: list | None = None) -> dict:
         media = [(f, k) for f, k in ((f, kind_of(f)) for f in files) if k and (not card or CLASS.get(k) == "video")
                  and os.path.splitext(f)[1].lower() not in SIDECAR]
         classes = {CLASS.get(k, k) for _, k in media}
-        if len(classes) != 1 or bundled and not card:  # mixed: look inside
+        if len(classes) != 1 or not classes <= {"video", "audio", "still"} or bundled and not card:  # mixed: look inside
             loose([f for f in files if os.path.dirname(f) == path])
             for s in _subs(path):
                 folder(s)
@@ -862,8 +874,8 @@ def grab_tick(now: float | None = None) -> int:
         except OSError as e:
             GRAB["error"] = f"Can't read {GRAB['dir']}: {e.strerror or e}"
             return 0
-        GRAB["old"] = {n: i for n, i in GRAB["old"].items() if n in entries}
         known, ready = set(GRAB["old"].values()), []
+        GRAB["old"] = {n: i for n, i in GRAB["old"].items() if n in entries}
         for name, e in entries.items():
             if name in GRAB["old"] or name.startswith(".") or name.lower().endswith(PARTIAL) \
                     or any(name + x in entries for x in PARTIAL) or e.is_symlink():
@@ -949,6 +961,7 @@ def state() -> dict:
     except OSError as e:
         return {"project": p["name"], "media": root, "found": False, "error": e.strerror, "grab": grab}
     return {"project": p["name"], "media": root, "found": ok, "chosen": bool(d["media"]), "structured": _structured(root),
+            "bins_missing": bins_missing(p, root) if ok else None, "sorted": bool(d["batches"]),
             "loose": loose, "auto": d["auto"], "auto_note": AUTO_NOTE["text"], "to_resolve": d["to_resolve"],
             "folders": [{"kind": k, "label": v[0], "folder": os.path.relpath(target_for(k, root, d, tree), root),
                          "own": k in d["folders"]} for k, v in KINDS.items()] if ok else [],
@@ -970,8 +983,8 @@ def handle(what: str, data: dict, settings: dict, save_settings, busy: bool) -> 
             out = sort_now(bool(data.get("confirm")))
         elif what == "undo":
             out = undo()
-        elif what == "structure":
-            out = make_folders()
+        elif what == "bins":
+            out = make_bins()
         elif what == "folder":  # {path} = change, {} = found automatically
             set_media(data.get("path"))
         elif what == "kind_folder":

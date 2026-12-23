@@ -460,7 +460,7 @@ def mirror_bin(parts: list, plain):
 
 
 def make_bins(template: dict, plain) -> int:
-    """Bins {top: [inside, ...]} that are not in the Media Pool yet. Returns how many were made."""
+    """Make the bins {top: [inside, ...]} that are not in the Media Pool yet. Returns how many were made."""
     mp = project().GetMediaPool()
     root, made = mp.GetRootFolder(), 0
     try:
@@ -486,6 +486,14 @@ def make_bins(template: dict, plain) -> int:
         if before:
             mp.SetCurrentFolder(before)
     return made
+
+
+def missing_bins(template: dict, plain) -> int:
+    root, n = project().GetMediaPool().GetRootFolder(), 0
+    for top, subs in template.items():
+        t = _child_bin(root, top, plain)
+        n += (not t) + sum(not (t and _child_bin(t, s, plain)) for s in subs)
+    return n
 
 
 def import_media(paths: list, folder=None) -> list:
@@ -538,7 +546,7 @@ def _is_ours(it) -> bool:
         home = projects.home_of(folder)
         own = [os.path.join(home, "images"), os.path.join(home, "icons")] if home else []
         if any(rp.startswith(os.path.join(base, sub) + os.sep)
-               for sub in (os.path.join("assets", "images"), os.path.join("assets", "icons"), projects.META, *own)):
+               for sub in (os.path.join("assets", "images"), os.path.join("assets", "icons"), projects.meta_dir(folder), *own)):
             return True
     return False
 
@@ -840,7 +848,8 @@ def project_paths(create: bool = True) -> dict:
     subs = {**SUBDIRS, "previews": p.get("previews") or "previews"} if p else SUBDIRS
     if p and p.get("home"):  # the user's own structure: only graphics and pictures are visible, the rest is ours
         subs.update(renders=p["home"], images=os.path.join(p["home"], "images"), icons=os.path.join(p["home"], "icons"),
-                    audio=os.path.join(projects.META, "audio"), references=os.path.join(projects.META, "references"))
+                    audio=os.path.join(projects.meta_dir(root), "audio"),
+                    references=os.path.join(projects.meta_dir(root), "references"))
     out = {"root": root}
     for k, sub in subs.items():
         out[k] = os.path.join(root, sub)
