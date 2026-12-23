@@ -36,11 +36,15 @@
   async function look() {
     note = "Looking at the files…"; q(box, "note").textContent = note;
     const r = await post("/api/files_plan").catch(() => ({ error: "The hub's server is not responding" }));
-    plan = r.error ? null : r; note = r.error || ""; load();
+    const n = r.error ? 0 : r.moves.length + r.left.length + r.clips.length + r.clips_left.length;
+    plan = n ? r : null; note = r.error || (n ? "" : nothing(r)); load();
   }
+  // Says where it looked, so an empty answer is never a riddle
+  const nothing = r => `Nothing to sort. No loose files in “${r.root.split("/").pop()}” on disk, and `
+    + (r.resolve ? `no loose clips in the Master bin of “${r.resolve}”.` : "Resolve could not be checked: open this video's project there and press Sort files again.");
   const sorted = r => r.need_confirm ? "Resolve can't be checked right now. Press Sort again."
-    : `Moved ${files(r.moved, "item")}.` + (r.errors.length ? " Not moved: " + r.errors.join("; ") : "");
-  const undone = r => `Put back ${files(r.back, "item")}.` + (r.in_use.length ? ` Already used, left in place: ${r.in_use.join(", ")}.` : "")
+    : [r.moved ? `Moved ${files(r.moved, "item")} on disk.` : "", r.clips ? `Moved ${files(r.clips, "clip")} to the bins in Resolve.` : ""].filter(Boolean).join(" ") + (r.errors.length ? " Not moved: " + r.errors.join("; ") : "");
+  const undone = r => [r.back || !r.clips ? `Put back ${files(r.back, "item")}.` : "", r.clips ? `Put ${files(r.clips, "clip")} back in Master.` : ""].filter(Boolean).join(" ") + (r.in_use.length ? ` Already used, left in place: ${r.in_use.join(", ")}.` : "")
     + (r.failed.length ? ` Could not put back: ${r.failed.join(", ")}.` : "");
   const binned = r => r.bins ? `Made ${files(r.bins, "bin")} in Resolve.` : "Resolve already has all the bins.";
 
@@ -83,7 +87,7 @@
     if (!s.project) { q(box, "state").textContent = "Create or open a project first."; q(box, "list").innerHTML = q(box, "check").innerHTML = ""; return; }
     if (s.found) {
       const bins = button("Create structure", () => run("bins", {}, binned), s.bins_missing > 0); bins.disabled = !s.structured || s.bins_missing === 0; steps.append(bins);
-      const sort = button("Sort files…", look, !(s.bins_missing > 0)); sort.disabled = !s.loose; steps.append(sort);
+      const sort = button("Sort files…", look, !(s.bins_missing > 0)); steps.append(sort);
     }
     steps.append(button("Change folder…", async () => { const p = await pick("Main folder of this video project", s.media); if (p) run("folder", { path: p }); }));
     if (s.undo) steps.append(button("Undo last sort", () => run("undo", {}, undone)));
@@ -95,12 +99,19 @@
     const list = q(box, "list"); list.innerHTML = "";
     (s.failed || []).forEach(f => list.append(row(f.name, f.why, button("Try again", () => run("retry")))));
     if (plan) {
-      const n = plan.moves.length, act = document.createElement("div"); act.className = "files-line";
+      const n = plan.moves.length, c = plan.clips.length, act = document.createElement("div"); act.className = "files-line";
       if (!plan.checked) list.append(row("Can't check which files Resolve uses. Open this video's project there first, or a used clip may go offline."));
-      if (n) act.append(button(plan.checked ? `Move ${files(n, "item")}` : "Move anyway", () => run("sort", { confirm: !plan.checked }, sorted), true));
+      const what = [n ? files(n, "item") : "", c ? files(c, "clip") : ""].filter(Boolean).join(" and ");
+      if (n || c) act.append(button(plan.checked ? `Move ${what}` : "Move anyway", () => run("sort", { confirm: !plan.checked, resolve: plan.resolve }, sorted), true));
       act.append(button("Cancel", () => { plan = null; load(); })); list.append(act);
       plan.moves.forEach(m => list.append(row(m.name + (m.count > 1 ? ` (${files(m.count)})` : ""), "→ " + m.folder + (m.new_folder ? ", new folder" : ""))));
       plan.left.forEach(m => list.append(row(m.name, "stays: " + m.why)));
+      if (c || plan.clips_left.length) {
+        const h = document.createElement("div"); h.className = "hint"; h.style.marginTop = "10px";
+        h.textContent = `Master bin of “${plan.resolve}” in Resolve. Files stay where they are on disk.`; list.append(h);
+      }
+      plan.clips.forEach(m => list.append(row(m.name, "→ bin " + m.folder)));
+      plan.clips_left.forEach(m => list.append(row(m.name, "stays in Master: " + m.why)));
     }
     const kinds = q(box, "kinds"); kinds.innerHTML = "";
     (s.folders || []).forEach(f => kinds.append(row(f.label, f.folder, f.own ? button("Reset", () => run("kind_folder", { kind: f.kind }))
@@ -141,7 +152,7 @@
     if (s.site && !made && !g.sites.some(x => x.url === s.site)) url.value = s.site;
     made = true;
     q(side, "on").checked = g.on; q(side, "all").checked = g.all; q(side, "dir").textContent = "Watches " + s.downloads;
-    q(side, "gstate").textContent = g.error || (g.on ? `Grabber is on: new tracks go to “${s.project || "the open project"}”` : "Grabber is off");
+    q(side, "gstate").textContent = g.error || (g.on ? `Grabber is on: new tracks go to “${s.project || "the open project"}”` : "Watch Downloads for new tracks");
     const c = q(side, "caught"); c.innerHTML = "";
     (s.caught || []).forEach(x => c.append(row(x.name, x.in_resolve ? `${x.folder}, in Resolve` : `${x.folder}, waiting for Resolve`)));
   }
