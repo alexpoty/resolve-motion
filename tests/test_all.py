@@ -621,7 +621,7 @@ def _fakes():
 
 def test_project_folder_is_used_directly():
     from amg import projects, resolve_bridge as rb, server as srv
-    rb._resolve = FakeResolve(); rb._resolve.p.name = "#46_ BrandonHibbs_EliteHP_2026"
+    rb._resolve = FakeResolve(); rb._resolve.p.name = "#46_ JohnSmith_FitLab_2026"
     _, restore = _fakes()
     try:
         d = os.path.join(tempfile.mkdtemp(), "14-01-2027"); os.makedirs(d)
@@ -1275,8 +1275,8 @@ def test_selects_from_bin_to_new_timeline():
         pj.update(name="08-01-2027-Patella tendon rehab"); assert nm.timeline_name("RAW", "fx3") == "Patella_FX3_RAW" and s.state()["short"] == "Patella"
         nm.set_short_name(" Knee / rehab "); assert nm.timeline_name("ROUGH_CUT") == "Knee_rehab_ROUGH_CUT"; nm.set_short_name(""); assert nm.short_name() == "Patella"
         was = p.tl; was.DuplicateTimeline = lambda n: mp.CreateEmptyTimeline(n); r = s.next_stage("ASSEMBLY")
-        nm.set_short_name("WorldGym"); assert [nm.video_name(x) for x in ("08-01-2027-Patella tendon rehab", "Patella_ROUGH_CUT_V2", "WorldGym_A_ROLL_SELECTS", "Timeline 1")] == ["Patella", "Patella", "WorldGym", "WorldGym"]
-        assert nm.timeline_name("SELECTS", "B_ROLL") == "WorldGym_B_ROLL_SELECTS" and nm.timeline_name("FINAL_CUT", short="Knee pain") == "Knee_pain_FINAL_CUT"; nm.set_short_name("")
+        nm.set_short_name("CityGym"); assert [nm.video_name(x) for x in ("08-01-2027-Patella tendon rehab", "Patella_ROUGH_CUT_V2", "CityGym_A_ROLL_SELECTS", "Timeline 1")] == ["Patella", "Patella", "CityGym", "CityGym"]
+        assert nm.timeline_name("SELECTS", "B_ROLL") == "CityGym_B_ROLL_SELECTS" and nm.timeline_name("FINAL_CUT", short="Knee pain") == "Knee_pain_FINAL_CUT"; nm.set_short_name("")
         assert r == {"timeline": "Patella_ASSEMBLY", "from": was.GetName()} and p.tl.GetName() == "Patella_ASSEMBLY" and where[-1] == "06_TIMELINES" and was in p.tls
         monkey(engines, "ask", lambda q, *a: '{"set": {"camera": "static", "steady": 90, "mode": "speech"}, "cannot": "close-ups"}')
         s.tune("only steady close-ups", {}); _run_selects(s); o = s.load()["options"]
