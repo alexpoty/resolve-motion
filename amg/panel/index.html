@@ -36,7 +36,7 @@
   .btn.ghost { background:none; } .btn.ghost:hover:not(:disabled) { background:var(--panel); }
   .btn.sure, .del.sure { background:var(--err); color:#141414; }
   .chips, .seg { display:flex; flex-wrap:wrap; gap:4px; } .seg { background:var(--raised); border-radius:12px; flex-wrap:nowrap; } .seg > * { flex:1; }
-  .seg > button { min-height:36px; border:0; border-radius:var(--r-pill); padding:0 13px; background:none; color:#d6d6d6; } .seg > button:hover:not(:disabled) { color:#fff; } .seg > button.on { background:var(--text); color:#141414; font-weight:600; }
+  .seg > button { min-height:36px; border:0; border-radius:var(--r-pill); padding:0 13px; background:none; color:#d6d6d6; } .seg > button:hover:not(:disabled):not(.on) { color:#fff; } .seg > button.on { background:var(--text); color:#141414; font-weight:600; }
   .chip { min-height:36px; background:var(--raised); border:0; border-radius:var(--r-pill); padding:0 13px; color:#d6d6d6; }
   .chip:hover { color:#fff; background:#353535; } .chip.on { background:var(--text); color:#141414; font-weight:600; }
   label.f { display:block; color:var(--dim); font-size:13px; margin:14px 0 6px; }
@@ -790,11 +790,13 @@ async function openPreview() {
   await syncItems();
   tick(true);
 }
-const isFull = d => ["Cut", "TitleCard", "Transition"].includes(d.template) || (d.template === "Scene" && d.props.covers === "full");
+// an effect on the footage itself (Shot), or over it: grain, dust, flash
+const isFx = d => d.template === "Shot" || (d.template === "Scene" && d.props.effect === true);
+const isFull = d => ["Cut", "Shot", "TitleCard", "Transition"].includes(d.template) || (d.template === "Scene" && d.props.covers === "full");
 const TNAMES = { Cut: "Transition", Styled: "Subtitles", Kinetic: "Kinetic text", ImageCard: "Image", TitleCard: "Title card", LowerThird: "Name plate", BigWord: "Big word" };
-const tname = d => d.template === "Scene" ? (d.props.title || "Scene") : d.template === "Cut" ? `Transition · ${d.props.style}` : d.template === "Styled" ? `Subtitles · ${d.props.style?.name || ""}` : TNAMES[d.template] || d.template;
+const tname = d => d.template === "Shot" ? `Effect · ${(d.props.fx || []).map(x => x.kind).join(" + ") || "none"}` : d.template === "Scene" ? (d.props.title || "Scene") : d.template === "Cut" ? `Transition · ${d.props.style}` : d.template === "Styled" ? `Subtitles · ${d.props.style?.name || ""}` : TNAMES[d.template] || d.template;
 async function syncItems() {
-  const r = await api("/api/drafts"); EDITABLE = r.editable || EDITABLE;
+  const r = await api("/api/drafts"); EDITABLE = r.editable || EDITABLE; blurDefault = typeof r.blur === "number" ? r.blur : null;
   P.items = r.drafts || []; P.why = r.why || {};
   P.dur = Math.max(P.video?.duration || 0, ...P.items.map(d => d.t1), 1);
   const [w, h, k] = stageSize(), st = $("#pstage");
@@ -812,6 +814,8 @@ async function syncItems() {
       el.src = `/live/${d.id}/index.html?r=${d.rev || 0}`;
       el.style.width = P.size[0] + "px"; el.style.height = P.size[1] + "px"; el.style.transform = `scale(${k * 1.003})`;
       el.setAttribute("scrolling", "no");
+      // a fresh frame starts at zero, where most graphics are still empty: bring it to the playhead
+      el.onload = () => { let n = 0; const go = () => { if (el.contentWindow?.__timelines?.main) applyTime(P.t); else if (n++ < 30) setTimeout(go, 100); }; go(); };
     } else {
       el = document.createElement("img"); el.className = "ov";
       if (d.overlay) el.src = "/api/file?path=" + encodeURIComponent(d.overlay);
@@ -893,7 +897,7 @@ async function drawFilm(src) {
 // the graphics before and after the playhead, next to the video
 function drawSides() {
   const box = $("#stagewrap"); if (!studioOn() || P.playing || !box.clientWidth) return;
-  const list = P.items.filter(d => d.state !== "removed" && !["Styled", "Subtitles", "Cut", "Transition"].includes(d.template)).sort((a, b) => a.t0 - b.t0);
+  const list = P.items.filter(d => d.state !== "removed" && !isFx(d) && !["Styled", "Subtitles", "Cut", "Transition"].includes(d.template)).sort((a, b) => a.t0 - b.t0);
   const cur = list.find(d => d.id === P.sel) || list.find(d => P.t >= d.t0 && P.t < d.t1);
   const before = list.filter(d => d !== cur && (cur ? d.t0 < cur.t0 : d.t1 <= P.t)).slice(-2).reverse(), after = list.filter(d => d !== cur && !before.includes(d) && (cur ? d.t0 >= cur.t0 : d.t0 > P.t)).slice(0, 2);
   const [w, h] = stageSize(), free = (box.clientWidth - w) / 2, ratio = P.size[0] / P.size[1], show = [];
@@ -942,7 +946,7 @@ function drawTimeline() {
   for (let i = 0; i < n; i++) { const r = document.createElement("div"); r.className = "lane"; L.appendChild(r); }
   P.items.forEach(d => {
     const b = document.createElement("div");
-    b.className = "blk" + (d.id === P.sel ? " sel" : "") + (isCap(d) ? " cap" : d.template === "Cut" || d.template === "Transition" ? " cut" : "") + ({ rendered: " done", changed: " changed", removed: " gone" }[d.state] || "");
+    b.className = "blk" + (d.id === P.sel ? " sel" : "") + (isCap(d) ? " cap" : isFx(d) || d.template === "Cut" || d.template === "Transition" ? " cut" : "") + ({ rendered: " done", changed: " changed", removed: " gone" }[d.state] || "");
     b.style.left = (d.t0 / P.dur * 100) + "%"; b.style.width = Math.max(0.5, (d.t1 - d.t0) / P.dur * 100) + "%";
     const txt = d.template === "Counter" ? `${d.props.prefix || ""}${d.props.value}${d.props.suffix || ""}` : EDITABLE[d.template]?.map(k => d.props[k]).find(v => typeof v === "string" && v) || "";
     b.innerHTML = `<span class="hdl hl"></span>${esc(tname(d))}${txt ? " · " + esc(txt) : ""}<span class="hdl hr"></span>`;
@@ -1021,14 +1025,24 @@ function readSubs(d) {
   const st = (subStyles[window._status?.active_brand] || []).find(s => s.name === $("#substyle").value);
   return { chunks, ...(st ? { style: st } : {}) };
 }
+// motion blur 0 / 1 / 2; the server says it knows it by sending "blur", the value a graphic has by default
+let blurDefault = null;
+function blurField(d) {
+  if (blurDefault === null || d.template === "Cut") return "";
+  const v = Number(d.props.blur ?? blurDefault);
+  return `<label class="f">Motion blur</label><div class="seg" id="pblur">${["Off", "Film", "Strong"].map((l, i) => `<button data-v="${i}" class="${i === v ? "on" : ""}" aria-pressed="${i === v}">${l}</button>`).join("")}</div>`;
+}
 // one-click requests about the selected graphic; Claude redraws only this one
 function fixes(d) {
   if (d.template === "Cut") return [["Another transition", "This transition doesn't fit. Look at both shots again and choose a better type."]];
+  if (isFx(d)) return [["Softer", "Make this effect softer and less noticeable."], ["Fewer effects", "There are too many effects here. Keep only the one that helps this moment most, or none."],
+    ["Another effect", "This effect doesn't fit. Look at the shot again and choose a better one."]];
   if (["Styled", "Subtitles"].includes(d.template)) return [["More accents", "Add accents to the strongest phrases in the subtitles."], ["Calmer", "Make the subtitles calmer: fewer accents and key words."]];
   const full = isFull(d);
   return [full ? ["No background", "Remove the background: show this over the footage instead."] : ["Add background", "Give this moment its own full background that fits its meaning."],
     ...(d.props.three ? [["Without 3D", "Redo this without 3D."]] : [["Make 3D", "Redo this as a 3D scene, if there is an object or mechanism that 3D explains better. If not, tell me why."]]),
-    ["Simpler", "Make this simpler: one hero, less text, one movement."], ["Another idea", "Show the same thought with a completely different visual idea."]];
+    ["Simpler", "Make this simpler: one hero, less text, one movement."], ["Another idea", "Show the same thought with a completely different visual idea."],
+    ["Add an effect", "Add one effect to the footage at this moment that supports this graphic."]];
 }
 function drawEditor() {
   const box = $("#pedit"); const d = P.items.find(x => x.id === P.sel); P.dirty = false; drawSide();
@@ -1039,13 +1053,18 @@ function drawEditor() {
     return `<label class="f">${LABELS[k] || k}</label><input data-f="${k}" value="${esc(v ?? "")}">`;
   }).join("");
   box.innerHTML = `<div class="ehead"><div class="grow"><h2>${esc(tname(d))}</h2><div class="hint">${fmtT(d.t0)} to ${fmtT(d.t1)} · ${{ draft: "Not in Resolve yet", rendered: "In Resolve", changed: "Changed, send again", removed: "Deleted in Resolve" }[d.state] || ""}</div></div><button class="icon" id="pclose" aria-label="Close" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    ${P.why?.[d.id] ? `<div class="why">${esc(P.why[d.id])}</div>` : ""}<div>${cutFields(d)}${subFields(d)}${fields}</div>
+    ${P.why?.[d.id] ? `<div class="why">${esc(P.why[d.id])}</div>` : ""}<div>${cutFields(d)}${subFields(d)}${fields}${blurField(d)}</div>
     ${fields || ["Cut", "Styled"].includes(d.template) ? `<button class="btn primary" id="papply">Apply</button>` : ""}
     ${d.state === "removed" ? "" : `<div class="fixes">${fixes(d).map(([l, q]) => `<button class="btn fix" data-q="${esc(q)}">${l}</button>`).join("")}</div>`}
     <div class="row">${d.state === "removed" ? `<button class="btn" id="pback">Put back</button>` : ""}<button class="btn ghost" id="pdel" style="margin-left:auto" title="${d.placed ? "Also removes its clip from the timeline" : ""}">Delete</button></div>`;
   $("#pclose").onclick = () => { P.sel = null; drawTimeline(); drawEditor(); };
   if ($("#pback")) $("#pback").onclick = async () => { await post("/api/draft_restore", { id: d.id }); await syncItems(); applyTime(P.t); loadDrafts(); };
   $$("#pedit .fix").forEach(b => b.onclick = () => { if (busy) { $("#phint").textContent = "Claude is still working on the previous request."; return; } pausePreview(); P.sel = null; drawTimeline(); send(b.dataset.q, d.id); });
+  $$("#pblur button").forEach(b => b.onclick = async () => {
+    if (P.dirty && $("#papply")) await $("#papply").onclick();   // text typed before is kept
+    await post("/api/draft_update", { id: d.id, props: { blur: Number(b.dataset.v) }, preview: d.engine !== "hyperframes" });
+    await syncItems(); applyTime(P.t); loadDrafts();
+  });
   $$("#pedit .phr .hint").forEach(x => x.onclick = () => seek(d.t0 + Number(x.dataset.t) + 0.6));
   if ($("#papply")) $("#papply").onclick = async () => {
     const props = {};
