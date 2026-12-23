@@ -179,11 +179,12 @@ def test_checklist_ticks_itself_and_by_hand():
     look = lambda: (ck._facts.update(at=0), {s["id"]: s["done"] for s in ck.state()["steps"]})[1]
     s = look()
     assert s["folder"] and s["project"] and s["bins"] and not (s["cache"] or s["sorted"] or s["selects"] or s["music"] or s["export"])
-    ck.tick("color", True); sound(f"{root}/song.wav", 60); it.sort_now(); it.import_tick()
+    assert "rough" not in s and not s["dropped"]
+    ck.set_full(True); ck.tick("color", True); sound(f"{root}/song.wav", 60); it.sort_now(); it.import_tick()
     ck.use_project_cache(); put(root, "07_EXPORTS", "SOCIAL", "reel.mp4")
     rb.timeline().name = "Hibbs_SELECTS_A_ROLL"
     s = look()
-    assert s["color"] and s["sorted"] and s["imported"] and s["cache"] and s["music"] and s["export"] and s["selects"] and not s["final"]
+    assert s["color"] and "rough" in s and s["dropped"] and s["sorted"] and s["imported"] and s["cache"] and s["music"] and s["export"] and s["selects"] and not s["final"]
     assert rb.project().settings[ck.CACHE_KEY].startswith(f"{root}/00_ADMIN/Hub/")
     good = rb._resolve; rb._resolve = FakeResolve(); rb._resolve.p.name = "Other"
     assert look()["selects"]  # another project is open: what was seen stays
@@ -199,8 +200,20 @@ def test_short_timeline_names():
     for a, b in {"[46]_BrandonHibbs_EliteHP_2026": "BrandonHibbs", "08-01-2027-Patella tendon rehab": "Patella", "08.01.2027, Patel": "Patel", "14-01-2027": "Project",
                  "#46_ BrandonHibbs": "BrandonHibbs", "Ролик 3": "Ролик_3"}.items():
         assert nm.shorten(a) == b, (a, nm.shorten(a))
-    root, _ = setup(); nm.set_short_name("Patel")
-    assert nm.timeline_name("SELECTS", "A-roll", "fx3") == "Patel_A_ROLL_SELECTS_FX3"
-    rb.timeline().name = "Patel_ROUGH_CUT"
-    assert nm.timeline_name("ROUGH_CUT") == "Patel_ROUGH_CUT_V2"
+    for a, b in {"[49]_BrandonHibbs_WorldGym_2026": ("BrandonHibbs", "WorldGym"), "[47]_KidsHospital_Photo_Jan2026": ("KidsHospital", "Photo"),
+                 "[48]_Doberman_KidsHospital_Walkthrough_2026": ("Doberman", "KidsHospital_Walkthrough"), "[43]_CarEdit_IS250_2026": ("CarEdit", "IS250")}.items():
+        assert tuple(nm.parse_folder(a).values()) == b
+    assert nm.parse_folder("Templates") is None and nm.parse_folder("08-01-2027-Patella tendon rehab") is None
+    rb._resolve = FakeResolve(); root = os.path.join(os.path.realpath(tempfile.mkdtemp()), "[49]_BrandonHibbs_WorldGym_2026")
+    for x in ("00_ADMIN", "01_VIDEO", "02_AUDIO", "04_GRAPHICS"): os.makedirs(os.path.join(root, x))
+    projects.create(root + "/00_ADMIN")  # picked the admin folder itself: same project
+    assert projects.active()["folder"] == root and os.path.exists(f"{root}/00_ADMIN/Hub/project.json") and nm.suggest(root)["client"] == "BrandonHibbs"
+    tl = rb.timeline(); tl.name = "08-01-2027-Patella tendon rehab"
+    assert nm.timeline_name("SELECTS", "A-roll", "fx3") == "WorldGym_A_ROLL_SELECTS_FX3" and nm.timeline_name("ASSEMBLY") == "Patella_ASSEMBLY"
+    tl.name = "Patella_ROUGH_CUT"
+    assert nm.timeline_name("ROUGH_CUT") == "Patella_ROUGH_CUT_V2" and nm.timeline_name("FINAL_CUT") == "Patella_FINAL_CUT"
+    assert nm.video_name("08-01-2027-Patella tendon rehab") == nm.video_name("Patella_ROUGH_CUT_V2") == "Patella" and nm.video_name("WorldGym_RAW") == "WorldGym"
+    assert nm.timeline_name("ASSEMBLY", short="Knee pain") == "Knee_pain_ASSEMBLY"
+    nm.set_short_name("Gym"); tl.name = "Timeline 1"; projects.update(timeline=None)
+    assert nm.timeline_name("SELECTS", "B_ROLL") == "Gym_B_ROLL_SELECTS" and nm.timeline_name("ASSEMBLY") == "Gym_ASSEMBLY"
     assert [nm.stage_of(x) for x in ("Patel final cut v3", "TL_A_ROLL_SELECTS", "TL_fx3_RAW", "Drawing")] == ["FINAL_CUT", "SELECTS", "RAW", None]

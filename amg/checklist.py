@@ -16,11 +16,12 @@ from . import resolve_bridge as rb
 STEPS = [
     ("folder", "Start", "Folder preset is in place", "Copy your folder preset and choose it here"),
     ("project", "Start", "Resolve project is open", "Create or open this video's project in Resolve"),
+    ("bins", "Start", "Structure is created in Resolve", "Press Create structure: the bins repeat your folders"),
     ("format", "Start", "Resolution and frame rate", "Set them before the first timeline: the frame rate is locked after that"),
     ("color", "Start", "Color management", "Project Settings > Color Management: check color science and timeline space"),
     ("cache", "Start", "Resolve cache is in the project folder", "Otherwise cache files pile up in Movies"),
-    ("bins", "Start", "Bins repeat the folders", "Press Set up Resolve bins"),
-    ("sorted", "Footage", "Source files are sorted", "Drop them into the project folder in any order, then press Sort files"),
+    ("dropped", "Footage", "Source files are dropped in", "Into the project folder, in folders or in any order"),
+    ("sorted", "Footage", "Source files are sorted", "Press Sort files"),
     ("imported", "Footage", "Source files are in Resolve", "They are added to the matching bins after sorting"),
     ("backup", "Footage", "Source files have a second copy", "On another disk or in the cloud"),
     ("sync", "Footage", "Sound is synced", "Skip it when the camera sound is used"),
@@ -35,6 +36,7 @@ STEPS = [
     ("review", "Finish", "Client approved it", ""),
     ("export", "Finish", "Export is in the exports folder", "07_EXPORTS"),
 ]
+FULL_ONLY = {"assembly", "rough"}  # stages of a big project; a simple video is one timeline, ticked by hand
 IDS = {s[0] for s in STEPS}
 _COLOR = {"davinciYRGB": "DaVinci YRGB", "davinciYRGBColorManaged": "DaVinci YRGB Color Managed",
           "davinciYRGBColorManagedv2": "DaVinci YRGB Color Managed", "acescct": "ACEScct", "acescc": "ACEScc"}
@@ -108,6 +110,7 @@ def state() -> dict:
     music = intake.target_for("music", root, d) if ok else ""
     in_cache = _inside(r.get("cache", ""), p["folder"]) or _inside(r.get("cache", ""), root)
     auto = {"folder": ok and intake._structured(root), "project": bool(r), "cache": in_cache, "bins": r.get("bins_missing") == 0,
+            "dropped": bool(d["batches"]) or loose > 0 or ok and _has_file([intake.target_for("video", root, d)], intake.VIDEO),
             "sorted": ok and bool(d["batches"]) and not loose, "imported": bool(d["batches"]) and not d["queue"],
             "selects": "SELECTS" in stages, "assembly": "ASSEMBLY" in stages, "rough": "ROUGH_CUT" in stages, "final": "FINAL_CUT" in stages,
             "music": _has_file([music], intake.AUDIO) if music else False, "export": _has_file(exports, intake.VIDEO)}
@@ -121,11 +124,15 @@ def state() -> dict:
     for k, v in auto.items():
         if r or k not in needs_resolve:
             seen[k] = bool(v)
+    full = bool(saved.get("full"))
     if seen != saved.get("seen", {}):
-        projects._write(f, {"seen": seen, "hand": hand})
+        projects._write(f, {**saved, "seen": seen})
     steps = [{"id": i, "group": g, "title": t, "hint": h, "auto": i in auto, "done": bool(seen.get(i) or hand.get(i)),
-              "by_hand": bool(hand.get(i)), "info": info.get(i)} for i, g, t, h in STEPS]
-    return {"steps": steps, "done": sum(s["done"] for s in steps), "short": naming.short_name(), "stages": list(naming.STAGES)}
+              "by_hand": bool(hand.get(i)), "info": info.get(i)} for i, g, t, h in STEPS if full or i not in FULL_ONLY]
+    if not full:
+        s = next(s for s in steps if s["id"] == "final")
+        s.update(title="Edit is done", hint="One timeline, named the way you usually do")
+    return {"steps": steps, "full": full, "done": sum(s["done"] for s in steps), "short": naming.short_name(), "stages": list(naming.STAGES)}
 
 
 def tick(step: str, on: bool) -> None:
@@ -139,7 +146,13 @@ def tick(step: str, on: bool) -> None:
             hand[step] = time.strftime("%Y-%m-%d %H:%M")
         else:
             hand.pop(step, None)
-        projects._write(_file(p["folder"]), {"seen": saved.get("seen", {}), "hand": hand})
+        projects._write(_file(p["folder"]), {**saved, "hand": hand})
+
+
+def set_full(on: bool) -> None:
+    p = intake._open_project()
+    with intake.LOCK:
+        projects._write(_file(p["folder"]), {**projects._read(_file(p["folder"]), {}), "full": bool(on)})
 
 
 def use_project_cache() -> dict:
