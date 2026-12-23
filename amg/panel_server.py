@@ -269,7 +269,7 @@ NO_PROJECT_POST = ("/api/titles", "/api/upload", "/api/chat", "/api/ref_", "/api
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.13"
+    server_version = "ResolveMotion/0.0.14"
 
     def log_message(self, *a):  # quiet
         pass
@@ -303,7 +303,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         u = urlparse(self.path)
         if u.path in ("/", "/index.html"):
-            return self._static("index.html", "text/html; charset=utf-8")
+            return self._page()
+        m = re.fullmatch(r"/(tools|fonts)/([\w-][\w.-]*\.(?:js|woff2))", u.path)
+        if m:
+            f = os.path.join(UI_DIR, m[1], m[2])
+            if not os.path.isfile(f):
+                return self._json({"error": "not found"}, 404)
+            return self._file(f, "font/woff2" if f.endswith(".woff2") else "text/javascript; charset=utf-8")
         if u.path == "/api/ping":
             return self._json({"ok": True})
         if u.path == "/api/status":
@@ -425,6 +431,20 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/stream":
             return self._stream(parse_qs(u.query).get("job", [""])[0])
         self._json({"error": "not found"}, 404)
+
+    def _page(self):
+        """The hub window, with a script tag for every tool found in panel/tools."""
+        with open(os.path.join(UI_DIR, "index.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        folder = os.path.join(UI_DIR, "tools")
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".js")) if os.path.isdir(folder) else []
+        body = page.replace("<!--tools-->", "\n".join(f'<script src="/tools/{n}"></script>' for n in names)).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def _static(self, name, ctype):
         return self._file(os.path.join(UI_DIR, name), ctype)
