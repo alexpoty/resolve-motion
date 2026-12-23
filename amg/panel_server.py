@@ -771,7 +771,9 @@ class Handler(BaseHTTPRequestHandler):
                 selects.set_options({k: data[k] for k in ("brief", "seconds") if k in data})
                 selects.choose_by_meaning(s)
             elif what == "build":
-                return self._json(selects.build(data.get("what", ""), data.get("layout", "one")))
+                return self._json(selects.build(data.get("what", ""), data.get("layout", "one"), data.get("into")))
+            elif what == "targets":
+                return self._json(selects.targets())
             else:
                 return self._json({"error": "not found"}, 404)
             return self._json({**selects.state(), "claude": load_settings()["ai"] != "off"})

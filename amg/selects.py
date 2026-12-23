@@ -37,7 +37,8 @@ BROLL = re.compile(r"^(?:\d+[_ -]*)?b[_ -]?roll$", re.I)
 SOURCES = ("project", "bin", "selected", "timeline", "folder")
 LAYOUTS = ("none", "one", "each")
 MODES = ("auto", "speech", "broll")
-OPTIONS = {**picture.OPTIONS, "mode": "auto", "language": "", "model": "small", "brief": "", "seconds": 0}
+OPTIONS = {**picture.OPTIONS, "mode": "auto", "language": "", "model": "small", "brief": "", "seconds": 0,
+           "only_new": True, "mark": True}     # adding to a timeline: skip what is there, a marker before every batch
 JOB = {"running": False, "step": "", "done": 0, "total": 0, "error": None, "note": ""}
 _stop = threading.Event()
 _lock = threading.RLock()
@@ -72,7 +73,7 @@ def _write(path: str, obj) -> None:
 
 def load() -> dict:
     d = _read(_file(), {})
-    return {"clips": [], "lines": [], "off": [], "ai": None, "source": None, "raw": [], **d, "options": {**OPTIONS, **d.get("options", {})}}
+    return {"clips": [], "lines": [], "off": [], "ai": None, "source": None, "raw": [], "targets": {}, **d, "options": {**OPTIONS, **d.get("options", {})}}
 
 
 def save(d: dict) -> None:
@@ -453,6 +454,8 @@ def set_options(new: dict) -> dict:
                 o[k] = max(lo, min(hi, float(v) if k == "length" else int(float(v))))
             elif k == "camera" and v in picture.CAMERA or k == "mode" and v in MODES:
                 o[k] = v
+            elif k in ("only_new", "mark"):
+                o[k] = bool(v)
             elif k in ("language", "model"):
                 o[k] = str(v)
             elif k == "brief":
@@ -875,17 +878,91 @@ def raw_timelines(clips: list, source: dict, layout: str) -> list:
     return out
 
 
-def build(what: str, layout: str = "one") -> dict:
+def _timelines(p) -> list:
+    return [t for t in (p.GetTimelineByIndex(i) for i in range(1, int(p.GetTimelineCount() or 0) + 1)) if t]
+
+
+def targets() -> dict:
+    """Timelines the selects can be added to, and where they went last time."""
+    p, d = rb.project(), load()
+    rows = [{"uid": rb.uid(t) or t.GetName(), "name": t.GetName()} for t in _timelines(p)]
+    ids = {r["uid"] for r in rows}
+    return {"timelines": rows, "last": {k: v for k, v in d["targets"].items() if v in ids},
+            "new": {k: naming.timeline_name("SELECTS", part) for k, part in (("speech", "A_ROLL"), ("broll", "B_ROLL"))}}
+
+
+def _used(tl) -> dict:
+    """{file: [[from, to], ...]} in seconds of the file: what a timeline already shows."""
+    out: dict = {}
+    fps = float(tl.GetSetting("timelineFrameRate") or 0) or rb.fps()
+    for i in range(1, int(tl.GetTrackCount("video")) + 1):
+        for it in tl.GetItemListInTrack("video", i) or []:
+            mpi = it.GetMediaPoolItem()
+            e = _entry(mpi) if mpi else None
+            if e:
+                try:
+                    a = float(it.GetLeftOffset() or 0) / (e["fps"] or fps)
+                except Exception:
+                    continue
+                out.setdefault(e["path"], []).append([a, a + (it.GetEnd() - it.GetStart()) / fps])
+    return out
+
+
+def _add_to(p, tl, rows: list, clips: dict, items: dict, o: dict) -> dict:
+    """Put pieces after everything that is on a timeline of the user. What is there is never moved, cut or removed."""
+    skipped = 0
+    if o["only_new"]:
+        used = _used(tl)
+        fresh = [x for x in rows if not any(min(x[2], b) - max(x[1], a) > 0.5 * (x[2] - x[1]) for a, b in used.get(clips[x[0]]["path"], []))]
+        skipped, rows = len(rows) - len(fresh), fresh
+    if not rows:
+        return {"added": 0, "skipped": skipped, "seconds": 0}
+    if not p.SetCurrentTimeline(tl):
+        raise rb.ResolveError(f"Resolve could not open {tl.GetName()}")
+    mp, zero = p.GetMediaPool(), int(tl.GetStartFrame())
+    at = first = max(zero, int(tl.GetEndFrame()))
+    for n, (i, a, b, note) in enumerate(rows):       # one by one: each piece starts where the one before really ended
+        got = mp.AppendToTimeline([{**_cut(items[i], clips[i], a, b), "recordFrame": at, "trackIndex": 1}]) or []
+        if not got:
+            raise rb.ResolveError(f"{tl.GetName()}: Resolve placed {n} of {len(rows)} pieces. Is track 1 locked?")
+        if note:
+            tl.AddMarker(at - zero, "Yellow", note[0], note[1], 1)
+        at = max(int(x.GetEnd()) for x in got)
+    if o["mark"]:
+        names = list(dict.fromkeys(clips[x[0]].get("group") or "" for x in rows))
+        spot = first - zero
+        if rows[0][3]:       # one marker per frame
+            spot += 1
+        tl.AddMarker(spot, "Blue", " ".join([", ".join(x for x in names if x) or "Selects", time.strftime("%d.%m.%Y")]), f"{len(rows)} pieces added by Selects", 1)
+    return {"added": len(rows), "skipped": skipped, "seconds": sum(x[2] - x[1] for x in rows)}
+
+
+def _cut(item, clip: dict, a: float, b: float) -> dict:
+    f = clip["fps"]
+    first = int(math.floor(a * f))
+    # endFrame is the first frame that is NOT used
+    return {"mediaPoolItem": item, "startFrame": first, "endFrame": max(first + 1, min(int(math.ceil(b * f)), int(round(clip["duration"] * f))))}
+
+
+def _remember(what: str, tl) -> None:
+    with _lock:
+        d = load()
+        d["targets"][what] = rb.uid(tl) or tl.GetName()
+        save(d)
+
+
+def build(what: str, layout: str = "one", into: dict | None = None) -> dict:
     """New timeline with the chosen pieces: speech or broll, or "all" = one timeline for each of the two.
-    layout "each": split further, one per source. Existing timelines stay as they are."""
+    layout "each": split further, one per source. into: {"speech" or "broll": id of an existing timeline},
+    the pieces are added to its end instead."""
     d = load()
     if what == "all":
         todo = [k for k, any_on in (("broll", any(x["on"] for c in _pieces(d) for x in c["picks"])), ("speech", bool(_chosen(d)))) if any_on]
         if not todo:
             raise rb.ResolveError("Nothing is selected yet")
-        rs = [build(k, layout) for k in todo][::-1]      # speech last, so it is the one left open
+        rs = [build(k, layout, into) for k in todo][::-1]      # speech last, so it is the one left open
         return {"timeline": rs[0]["timeline"], "timelines": [t for r in rs for t in r["timelines"]], "bin": ", ".join(r["bin"] for r in rs if r["bin"]) or None,
-                "clips": sum(r["clips"] for r in rs), "seconds": round(sum(r["seconds"] for r in rs), 1),
+                "skipped": sum(r["skipped"] for r in rs), "clips": sum(r["clips"] for r in rs), "seconds": round(sum(r["seconds"] for r in rs), 1),
                 **({"warning": w} if (w := ". ".join(r["warning"] for r in rs if r.get("warning"))) else {})}
     if what == "speech":
         rows = [(t["clip"], t["start"], t["end"], (f"{len(ln['takes'])} takes, close call", t["text"][:200]) if ln.get("close") else None) for ln, t in _chosen(d)]
@@ -898,6 +975,14 @@ def build(what: str, layout: str = "one") -> dict:
     p = rb.project()
     clips = {c["id"]: c for c in d["clips"]}
     items = _pool_items(d, [clips[i] for i in dict.fromkeys(x[0] for x in rows)])
+    want = (into or {}).get(what)
+    if want:
+        tl = next((t for t in _timelines(p) if want == (rb.uid(t) or t.GetName())), None)
+        if not tl:
+            raise rb.ResolveError("The chosen timeline is no longer in this Resolve project")
+        r = _add_to(p, tl, rows, clips, items, d["options"])
+        _remember(what, tl)
+        return {"timeline": tl.GetName(), "timelines": [tl.GetName()], "bin": None, "clips": r["added"], "skipped": r["skipped"], "seconds": round(r["seconds"], 1)}
     home, setup = _selects_bin(p.GetMediaPool().GetRootFolder(), what), _shape(p)
     sets = {"": rows}
     if layout == "each":
@@ -906,12 +991,7 @@ def build(what: str, layout: str = "one") -> dict:
             sets.setdefault(clips[x[0]].get("group") or "", []).append(x)
     made, short = [], []
     for g in sorted(sets, key=_natural):
-        infos = []
-        for i, a, b, _ in sets[g]:
-            f = clips[i]["fps"]
-            first = int(math.floor(a * f))
-            # endFrame is the first frame that is NOT used
-            infos.append({"mediaPoolItem": items[i], "startFrame": first, "endFrame": max(first + 1, min(int(math.ceil(b * f)), int(round(clips[i]["duration"] * f))))})
+        infos = [_cut(items[i], clips[i], a, b) for i, a, b, _ in sets[g]]
         kind = "A_ROLL" if what == "speech" else "B_ROLL"
         name = naming.timeline_name("SELECTS", kind, "" if re.sub(r"[\s-]+", "_", g).upper().endswith(kind) else g)
         tl = _timeline(p, name, home, setup, infos)
@@ -924,7 +1004,9 @@ def build(what: str, layout: str = "one") -> dict:
         else:
             short.append(f"{name}: Resolve placed {len(row)} of {len(infos)} pieces")
         made.append(name)
-    out = {"timeline": made[0], "timelines": made, "bin": home.GetName() if home else None, "clips": len(rows), "seconds": round(sum(x[2] - x[1] for x in rows), 1)}
+        if len(sets) == 1:
+            _remember(what, tl)      # next time new footage is added here
+    out = {"timeline": made[0], "timelines": made, "bin": home.GetName() if home else None, "clips": len(rows), "skipped": 0, "seconds": round(sum(x[2] - x[1] for x in rows), 1)}
     if short:
         out["warning"] = ". ".join(short)
     return out

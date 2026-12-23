@@ -29,7 +29,7 @@
   const sec = s => s < 60 ? Math.round(s * 10) / 10 + " s" : Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
   const at = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
   const many = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-  let M, D, S = null, view = null, setup = false, plan = null, off = new Set(), layout = "each", out = "one", folder = "", timer = 0, wait = 0, planN = 0, shown = false, msg = "", bad = false;
+  let M, D, S = null, T = null, to = {}, view = null, setup = false, plan = null, off = new Set(), layout = "each", out = "one", folder = "", timer = 0, wait = 0, planN = 0, shown = false, msg = "", bad = false;
   const open = new Set(), m = q => M.querySelector(q), d = q => D.querySelector(q);
 
   const ask = async (what, body) => { try { return await post("/api/selects_" + what, body); } catch (e) { return { error: "The hub is not answering" }; } };
@@ -38,6 +38,18 @@
   async function load() {
     clearTimeout(timer); if (!shown) return;
     try { draw(await api("/api/selects")); } catch (e) { say("The hub is not answering", true); timer = setTimeout(load, 3000); }
+  }
+
+  // ---- where the selects go: a timeline that exists, or a new one
+  async function where() {
+    const r = await ask("targets"); if (r.error) return;
+    const first = !T; T = r;
+    for (const k of ["speech", "broll"]) if (first || to[k] && !T.timelines.some(t => t.uid === to[k])) to[k] = T.last[k] || "";
+    drawWhere();
+  }
+  function drawWhere() {
+    if (!T) return;
+    for (const k of ["speech", "broll"]) d("#sel_to_" + k).innerHTML = `<option value="">+ New: ${esc(T.new[k])}</option>` + T.timelines.map(t => `<option value="${esc(t.uid)}"${t.uid === to[k] ? " selected" : ""}>${esc(t.name)}</option>`).join("");
   }
 
   // ---- step 1: what footage, laid out how
@@ -67,7 +79,7 @@
     const r = await send("find", { source: m("#sel_source").value, folder, layout, groups: all ? null : plan.groups.map(x => x.name).filter(x => !off.has(x)),
                                    mode: m("#sel_mode").value, language: m("#sel_language").value, model: m("#sel_model").value });
     m("#sel_go").disabled = false;
-    if (!r.error) { setup = false; view = null; draw(r); }
+    if (!r.error) { setup = false; view = null; draw(r); where(); }
   }
 
   // ---- everything
@@ -100,12 +112,14 @@
     m("#sel_skipped").textContent = issues.length ? "Skipped: " + issues.slice(0, 3).map(c => `${c.name} (${c.issue})`).join(", ") + (issues.length > 3 ? ` and ${issues.length - 3} more` : "") : "";
     d("#sel_b").hidden = view !== "broll"; d("#sel_s").hidden = view !== "speech";
     view === "speech" ? drawLines(r) : drawShots(r);
-    const kinds = new Set(r.clips.filter(c => c.kind && !c.issue).map(c => c.kind + "/" + c.group)), split = kinds.size > has.speech + has.broll;
-    d("#sel_out").hidden = !split; if (!split) out = "one";
-    D.querySelectorAll("[data-out]").forEach(b => b.classList.toggle("on", b.dataset.out === out));
     const a = r.lines.filter(l => l.on).length, b = r.broll.flatMap(c => c.picks).filter(p => p.on).length;
+    const kinds = new Set(r.clips.filter(c => c.kind && !c.issue).map(c => c.kind + "/" + c.group)), split = kinds.size > has.speech + has.broll;
+    d("#sel_out").hidden = !split || !!((!a || to.speech) && (!b || to.broll));
+    d("#sel_row_speech").hidden = !a; d("#sel_row_broll").hidden = !b; if (!split) out = "one";
+    D.querySelectorAll("[data-out]").forEach(b => b.classList.toggle("on", b.dataset.out === out));
     d("#sel_sum").innerHTML = [a && `A-roll: ${many(a, "line")}, ${sec(r.seconds.speech)}`, b && `B-roll: ${many(b, "piece")}, ${sec(r.seconds.broll)}`].filter(Boolean).join("<br>") || "Nothing is selected yet";
-    d("#sel_build").disabled = !(a + b); d("#sel_build").textContent = a && b ? "Build A-roll and B-roll timelines" : "Build a selects timeline";
+    d("#sel_build").disabled = !(a + b); const nu = (a && !to.speech) + (b && !to.broll), add = (a && to.speech ? 1 : 0) + (b && to.broll ? 1 : 0);
+    d("#sel_build").textContent = !add ? (nu > 1 ? "Create both timelines" : "Create the timeline") : nu ? "Add and create" : "Add to the timeline" + (add > 1 && to.speech !== to.broll ? "s" : "");
   }
   const pic = (c, a, b, name) => `<button class="play" data-play="${c},${a},${b}" aria-label="Play ${esc(name)}"><img loading="lazy" alt="" src="/api/selects_thumb?clip=${c}&t=${((a + b) / 2).toFixed(1)}"></button>`;
   const tick = (attr, on) => `<button class="sel-tick" ${attr} aria-pressed="${on}" aria-label="Use it"><i>✓</i></button>`;
@@ -182,21 +196,22 @@
           <label><span>Camera</span><select id="sel_camera"><option value="any">Any</option><option value="static">Static and handheld</option><option value="moving">Moving</option></select></label><div class="sel-dim">Measured on this Mac. No Claude limit used.</div></div>
         <div id="sel_s" class="sel-side" style="min-height:0"><h2>What the video should say</h2><textarea id="sel_brief" aria-label="What the video should say" placeholder="Reel about back pain, strongest line first"></textarea>
           <label><span>Length, seconds</span><input type="number" id="sel_seconds" min="0" max="3600" placeholder="Any"></label><div id="sel_ai" class="sel-dim"></div><button class="btn" id="sel_meaning">Choose by meaning</button><button class="btn" id="sel_local">Best take of every line</button></div>
-        <div class="sel-end"><div id="sel_msg2" class="sel-dim" role="status"></div><div class="seg" id="sel_out"><button data-out="one">Together</button><button data-out="each">By source</button></div><div id="sel_sum" class="sel-dim"></div><button class="btn primary" id="sel_build">Build a selects timeline</button>
+        <div class="sel-end"><div id="sel_msg2" class="sel-dim" role="status"></div><label id="sel_row_speech"><span>A-roll goes to</span><select id="sel_to_speech" data-to="speech" style="width:100%"></select></label><label id="sel_row_broll"><span>B-roll goes to</span><select id="sel_to_broll" data-to="broll" style="width:100%"></select></label><div class="seg" id="sel_out"><button data-out="one">Together</button><button data-out="each">By source</button></div><div id="sel_sum" class="sel-dim"></div><button class="btn primary" id="sel_build">Build a selects timeline</button>
           <details class="sel-dim"><summary style="cursor:pointer">Bigger video? Copy the open timeline as a stage</summary><input type="text" id="sel_video" maxlength="40" style="width:100%;box-sizing:border-box;margin-top:10px" aria-label="Name of this video" placeholder="Video name, from the timeline"><div class="seg" style="margin-top:10px"><button data-stage="ASSEMBLY">Assembly</button><button data-stage="ROUGH_CUT">Rough cut</button><button data-stage="FINAL_CUT">Final cut</button></div></details></div></div>`;
       D.onclick = async e => {
         const b = e.target.closest("button"); if (!b) return;
         if (b.dataset.stage) { say("Copying in Resolve…"); const r = await ask("stage", { stage: b.dataset.stage, short: d("#sel_video").value.trim() }); return r.error ? say(r.error, true) : say(`Open in Resolve: ${r.timeline}, a copy of ${r.from}`); }
         if (b.dataset.out) { out = b.dataset.out; draw(S); } else if (b.id === "sel_meaning") meaning(); else if (b.id === "sel_local") send("local");
         else if (b.id === "sel_build") {
-          b.disabled = true; say("Building in Resolve…"); const r = await ask("build", { what: "all", layout: out }); b.disabled = false;
-          r.error ? say(r.error, true) : say(`Open in Resolve: ${r.timelines.join(", ")}${r.bin ? `. Saved in ${r.bin}` : ""}${r.warning ? ". " + r.warning : ""}`);
+          b.disabled = true; say("Building in Resolve…"); const r = await ask("build", { what: "all", layout: out, into: to }); b.disabled = false;
+          T = null; await where(); draw(S);
+          r.error ? say(r.error, true) : !r.clips ? say("Nothing new to add: these pieces are on the timeline already") : say(`In Resolve: ${[...new Set(r.timelines)].join(", ")}. Added ${r.clips}${r.skipped ? `, ${r.skipped} were there already` : ""}${r.bin ? `. Saved in ${r.bin}` : ""}${r.warning ? ". " + r.warning : ""}`);
         }
       };
       D.oninput = e => { const k = e.target.id.replace("sel_o_", ""); if (k === e.target.id) return; d("#sel_w_" + k).textContent = word(k, +e.target.value); clearTimeout(wait); wait = setTimeout(() => send("options", { [k]: e.target.value }), 120); };
-      D.onchange = e => { if (e.target.id === "sel_camera") send("options", { camera: e.target.value }); };
+      D.onchange = e => { if (e.target.dataset.to) { to[e.target.dataset.to] = e.target.value; return draw(S); } if (e.target.id === "sel_camera") send("options", { camera: e.target.value }); };
     },
-    show() { shown = true; load(); },
+    show() { shown = true; load(); where(); },
     hide() { shown = false; clearTimeout(timer); shut(); },
     ask(text) {
       if (!S || !S.clips.length || S.job.running) return say(S && S.job.running ? "Still working on the footage" : "Find selects first", true);
