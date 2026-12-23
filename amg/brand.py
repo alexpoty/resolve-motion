@@ -177,6 +177,7 @@ def delete(work_dir: str, name: str) -> bool:
     if not os.path.exists(path):
         return False
     os.remove(path)
+    set_niche(work_dir, name, None)
     if active_name(work_dir) == name:
         with open(os.path.join(_dir(work_dir), "_active.txt"), "w", encoding="utf-8") as fh:
             fh.write(DEFAULT["name"])
@@ -199,9 +200,39 @@ def rename(work_dir: str, old: str, new: str) -> dict:
     if os.path.exists(old_path) and new != old:  # remove first: on macOS "anna" and "Anna" are the same file
         os.remove(old_path)
     os.replace(tmp, new_path)
+    known = niche(work_dir, old)
+    if known and new != old:
+        set_niche(work_dir, new, known)
+        set_niche(work_dir, old, None)
     if was_active:
         activate(work_dir, new)
     return kit
+
+
+# What is known about a client's niche (Brief). Apart from the kit: the kit is part of every preview's cache key.
+def _niches(work_dir: str) -> dict:
+    try:
+        with open(os.path.join(_dir(work_dir), "_niche.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def niche(work_dir: str, name: str) -> dict:
+    return dict(_niches(work_dir).get(name) or {})
+
+
+def set_niche(work_dir: str, name: str, new: dict | None) -> None:
+    d = _niches(work_dir)
+    if new:
+        d[name] = new
+    elif d.pop(name, None) is None:
+        return
+    path = os.path.join(_dir(work_dir), "_niche.json")
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(d, fh, ensure_ascii=False, indent=2)
+    os.replace(path + ".tmp", path)
 
 
 def activate(work_dir: str, name: str) -> dict:

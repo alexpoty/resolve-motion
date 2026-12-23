@@ -9,11 +9,14 @@ import os
 import re
 import time
 
-from . import intake, naming, projects
+from . import brief, intake, naming, projects
 from . import resolve_bridge as rb
 
 # id, group, title, hint
 STEPS = [
+    ("brief", "Before the shoot", "Brief", "Goal, audience and the one thought. Skip it when nothing has to be written"),
+    ("script", "Before the shoot", "Script", "Written by hand or by Claude"),
+    ("filmed", "Before the shoot", "Shot list is filmed", "Tick the shots in Brief while filming"),
     ("folder", "Start", "Folder preset is in place", "Copy your folder preset and choose it here"),
     ("project", "Start", "Resolve project is open", "Create or open this video's project in Resolve"),
     ("bins", "Start", "Structure is created in Resolve", "Press Create structure: the bins repeat your folders"),
@@ -36,6 +39,7 @@ STEPS = [
     ("review", "Finish", "Client approved it", ""),
     ("export", "Finish", "Export is in the exports folder", "07_EXPORTS"),
 ]
+OPTIONAL = {"brief", "script", "filmed"}  # never the next step until the brief is started: many videos come with footage only
 FULL_ONLY = {"assembly", "rough"}  # stages of a big project; a simple video is one timeline, ticked by hand
 IDS = {s[0] for s in STEPS}
 _COLOR = {"davinciYRGB": "DaVinci YRGB", "davinciYRGBColorManaged": "DaVinci YRGB Color Managed",
@@ -114,8 +118,11 @@ def state() -> dict:
             "sorted": ok and bool(d["batches"]) and not loose, "imported": bool(d["batches"]) and not d["queue"],
             "selects": "SELECTS" in stages, "assembly": "ASSEMBLY" in stages, "rough": "ROUGH_CUT" in stages, "final": "FINAL_CUT" in stages,
             "music": _has_file([music], intake.AUDIO) if music else False, "export": _has_file(exports, intake.VIDEO)}
+    b = brief.progress()
+    auto.update(brief=b["brief"], script=b["scripts"] > 0, filmed=b["shots"] > 0 and b["filmed"] == b["shots"])
     needs_resolve = {"project", "cache", "bins", "selects", "assembly", "rough", "final"}
-    info = {"project": r.get("name"), "format": r.get("format"), "color": r.get("color"),
+    info = {"script": f"{b['scripts']} written" if b["scripts"] else None, "filmed": f"{b['filmed']} of {b['shots']} filmed" if b["shots"] else None,
+            "project": r.get("name"), "format": r.get("format"), "color": r.get("color"),
             "bins": f"{r['bins_missing']} missing" if r.get("bins_missing") else None, "sorted": f"{loose} to sort" if loose else None,
             "imported": f"{waiting} waiting for Resolve" if waiting else f"{failed} not taken by Resolve" if failed else None}
     f = _file(p["folder"])
@@ -128,7 +135,7 @@ def state() -> dict:
     if seen != saved.get("seen", {}):
         projects._write(f, {**saved, "seen": seen})
     steps = [{"id": i, "group": g, "title": t, "hint": h, "auto": i in auto, "done": bool(seen.get(i) or hand.get(i)),
-              "by_hand": bool(hand.get(i)), "info": info.get(i)} for i, g, t, h in STEPS if full or i not in FULL_ONLY]
+              "by_hand": bool(hand.get(i)), "info": info.get(i), "optional": i in OPTIONAL and (i == "filmed" or not b["started"])} for i, g, t, h in STEPS if full or i not in FULL_ONLY]
     if not full:
         s = next(s for s in steps if s["id"] == "final")
         s.update(title="Edit is done", hint="One timeline, named the way you usually do")

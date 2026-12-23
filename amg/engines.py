@@ -266,13 +266,14 @@ def parse_stream_json(lines, engine=None) -> Iterator[dict]:
                    "text": ev.get("result") if ev.get("is_error") else None}
 
 
-def ask(prompt: str, settings: dict, stop=None) -> str:
-    """One question, one text answer: no tools, no project, no conversation. stop: threading.Event."""
+def ask(prompt: str, settings: dict, stop=None, web: bool = False) -> str:
+    """One question, one text answer: no tools, no project, no conversation. stop: threading.Event. web: may search and read web pages."""
     if settings.get("engine") == "api":
         import anthropic
         client = anthropic.Anthropic(api_key=settings["api_key"]) if settings.get("api_key") else anthropic.Anthropic()
         with client.beta.messages.stream(model=settings["model_api"], max_tokens=32000, messages=[{"role": "user", "content": prompt}],
                                          output_config={"effort": settings.get("effort") or "medium"},
+                                         **({"tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 6}]} if web else {}),
                                          betas=["server-side-fallback-2026-07-01"], fallbacks="default") as st:
             for _ in st:
                 if stop is not None and stop.is_set():
@@ -284,7 +285,9 @@ def ask(prompt: str, settings: dict, stop=None) -> str:
     exe = find_claude()
     if not exe:
         raise RuntimeError("Claude Code not found. Open the Claude app once, or use Local choice.")
-    cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
+    cmd = [exe, "-p", "--output-format", "json", "--tools", "WebSearch,WebFetch" if web else "", "--strict-mcp-config", "--no-session-persistence"]
+    if web:
+        cmd += ["--allowedTools", "WebSearch,WebFetch"]
     if settings.get("model_subscription"):
         cmd += ["--model", settings["model_subscription"]]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
