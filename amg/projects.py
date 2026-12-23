@@ -121,6 +121,11 @@ def known_folders() -> list:
     return [e["folder"] for e in _registry()["projects"]]
 
 
+def home_of(folder: str) -> str | None:
+    """Where a project keeps its graphics inside the user's own folder structure (see _graphics_home)."""
+    return (_read(_meta_file(folder), None) or {}).get("home")
+
+
 def update(**fields) -> dict | None:
     """Merge fields into the open project's project.json. No-op without an open project."""
     with _locked():
@@ -210,6 +215,16 @@ def current_target() -> dict:
             "timeline": {"name": tl.GetName(), "uid": rb.uid(tl)}}
 
 
+def _graphics_home(folder: str, name: str) -> str | None:
+    """A folder with the user's own structure (04_GRAPHICS next to 01_VIDEO...): graphics go inside it, in a
+    folder named after the timeline, like the bin in Resolve. None: the picked folder is used directly."""
+    try:
+        own = next((n for n in sorted(os.listdir(folder)) if rb.GRAPHICS_BIN.match(n) and os.path.isdir(os.path.join(folder, n))), None)
+    except OSError:
+        own = None
+    return os.path.join(own, rb.safe_name(name)) if own else None
+
+
 def create(folder: str, name: str = "", client: str | None = None, look: str | None = None) -> dict:
     folder = _check_folder(folder)
     if exists_in(folder):
@@ -220,7 +235,8 @@ def create(folder: str, name: str = "", client: str | None = None, look: str | N
         target = {}
     name = (name or "").strip() or (target.get("timeline") or {}).get("name") or os.path.basename(folder)
     with _locked():
-        meta = _new_meta(name, client, look, root=folder, previews=os.path.join(META, "previews"), **target)
+        meta = _new_meta(name, client, look, root=folder, previews=os.path.join(META, "previews"),
+                         home=_graphics_home(folder, (target.get("timeline") or {}).get("name") or name), **target)
         _write(_meta_file(folder), meta)
         _register(meta, folder)
     rb.project_paths()  # make the subfolders
@@ -301,13 +317,15 @@ def duplicate(pid: str, folder: str, name: str = "") -> dict:
         raise ProjectError("Choose a folder outside the original project")
     with _locked():
         new = _new_meta((name or "").strip() or f"{meta['name']} copy", meta.get("client"), meta.get("look"),
-                        root=folder, previews=os.path.join(META, "previews"))
+                        root=folder, previews=os.path.join(META, "previews"),
+                        home=meta.get("home"))
         src_prev = os.path.join(src, meta.get("previews") or "previews")
         dst_prev = os.path.join(folder, new["previews"])
         if os.path.isdir(src_prev):
             shutil.copytree(src_prev, dst_prev, dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns("proxy", "live", "frame_*", "words_meta.json"))
-        for sub in ("assets", "references"):
+        home = meta.get("home")
+        for sub in (os.path.join(home, "images"), os.path.join(home, "icons"), os.path.join(META, "references")) if home else ("assets", "references"):
             if os.path.isdir(os.path.join(src, sub)):
                 shutil.copytree(os.path.join(src, sub), os.path.join(folder, sub), dirs_exist_ok=True)
         # previews first: with the pre-0.0.10 layout they sit in another subfolder
