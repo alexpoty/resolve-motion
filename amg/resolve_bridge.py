@@ -503,6 +503,22 @@ def move_clips(clips: list, folder) -> list:
     return [c for c in clips if uid(c) in there]
 
 
+def drop_empty_bin(name: str) -> None:
+    """Remove a bin of the Master bin once nothing is left in it, bins inside included. Anything still there keeps it."""
+    mp = project().GetMediaPool()
+
+    def empty(f):
+        return not (f.GetClipList() or []) and all(empty(x) for x in f.GetSubFolderList() or [])
+    for b in mp.GetRootFolder().GetSubFolderList() or []:
+        if b.GetName() == name and empty(b):
+            try:
+                if uid(mp.GetCurrentFolder()) == uid(b):
+                    mp.SetCurrentFolder(mp.GetRootFolder())
+                mp.DeleteFolders([b])
+            except Exception:
+                pass    # an empty bin does no harm
+
+
 def import_media(paths: list, folder=None) -> list:
     """Import files into a bin (default: the timeline's), leaving the bin the user has open as it was."""
     mp = project().GetMediaPool()
