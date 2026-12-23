@@ -278,7 +278,7 @@ NO_PROJECT_POST = ("/api/titles", "/api/selects", "/api/upload", "/api/chat", "/
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.15"
+    server_version = "ResolveMotion/0.0.16"
 
     def log_message(self, *a):  # quiet
         pass
@@ -425,7 +425,7 @@ class Handler(BaseHTTPRequestHandler):
                 items = drafts.with_state()
             except Exception as e:
                 items = []
-            return self._json({"drafts": items, "render": RENDER, "editable": drafts.EDITABLE, "why": drafts.why(items)})
+            return self._json({"drafts": items, "render": RENDER, "editable": drafts.EDITABLE, "why": drafts.why(items), "blur": 1})
         if u.path == "/api/refs":
             try:
                 return self._json({"refs": refs_lib.list_refs()})
