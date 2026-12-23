@@ -383,6 +383,15 @@ def test_panel_server_endpoints():
         r = urllib.request.urlopen(urllib.request.Request(base + path, data=body, method="POST" if body is not None else "GET"))
         return r.read().decode()
     assert "Resolve Motion" in req("/")
+    # every tool file is loaded by the page; only files of these two folders are served
+    for n in os.listdir(os.path.join(os.path.dirname(ps.__file__), "panel", "tools")):
+        assert not n.endswith(".js") or (f'<script src="/tools/{n}"></script>' in req("/") and "Hub.tool(" in req(f"/tools/{n}"))
+    assert urllib.request.urlopen(base + "/fonts/InstrumentSans-400.woff2").headers["Content-Type"] == "font/woff2"
+    for bad in ("/tools/nope.js", "/tools/..%2Findex.html", "/fonts/../index.html"):
+        try:
+            urllib.request.urlopen(base + bad); assert False, bad
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
     # nothing works, and nothing is written, before a project is open
     assert json.loads(req("/api/drafts"))["drafts"] == []
     try:

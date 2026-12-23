@@ -20,6 +20,8 @@ Hub.tool({
 - Globals: `$`, `api(path)`, `post(path, body)`, `esc(text)`, `window._status`, `Hub.open(id)`, `Hub.send(text)` (a Claude request).
 - `Hub.steps("selects", [{ label: "Pick the best takes", done: true, note: "2 timelines" }]);` puts the tool's lines in the
   project checklist at the top. The first line that is not done is shown as the next step; `optional: true` never is.
+  `toggle(done) {}` makes a line that a person ticks by hand; save the tick and call `Hub.steps` again.
+- `Hub.side("selects", false)` hides the right panel while there is nothing to show in it.
 - `Hub.lanes.music = [{ t0, t1, label, color }]; drawTimeline();` shows a tool's clips as a lane on the timeline.
 - Shared classes: `.btn`, `.btn.primary`, `.chip` (`.on`), `.seg`, `.card`, `.hint`, `h2`, `h3`, inputs and range sliders.
   Colours are the CSS variables at the top of `index.html`. Prefix your own classes with the tool id.

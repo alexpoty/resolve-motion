@@ -90,7 +90,7 @@
     }
     const start = !run && (setup || !any);
     if (start && m("#sel_setup").hidden) look();
-    m("#sel_setup").hidden = !start; m("#sel_work").hidden = !run; m("#sel_result").hidden = start || run; d("#sel_ctl").hidden = start || run;
+    m("#sel_setup").hidden = !start; m("#sel_work").hidden = !run; m("#sel_result").hidden = start || run; d("#sel_ctl").hidden = start || run; Hub.side("selects", !(start || run));
     if (run) {
       m("#sel_step").textContent = j.step || "Starting"; m("#sel_of").textContent = j.total ? `${Math.min(j.done + 1, j.total)} of ${j.total}` : "";
       m("#sel_work .sel-bar i").style.width = j.total ? 100 * j.done / j.total + "%" : "12%"; timer = setTimeout(load, 1000); return;

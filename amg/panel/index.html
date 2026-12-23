@@ -62,7 +62,7 @@
   #aichip::before { content:""; width:34px; height:20px; border-radius:10px; background:radial-gradient(circle at 24px 10px, #141414 7.5px, transparent 8px), var(--acc); }
   body.local #aichip::before { background:radial-gradient(circle at 10px 10px, #d0d0d0 7.5px, transparent 8px), #444; }
   #path { min-height:44px; padding:0 14px; } #path i { font-style:normal; color:var(--dim); font-weight:400; } body:not(.studio) #path { display:none; }
-  #steps { display:none; position:fixed; top:60px; right:20px; width:340px; background:#262626; border-radius:18px; padding:8px; box-shadow:0 18px 40px rgba(0,0,0,.5); z-index:7; } #steps.on { display:block; }
+  #steps { display:none; position:fixed; top:60px; right:20px; width:340px; max-height:calc(100vh - 80px); overflow:auto; background:#262626; border-radius:18px; padding:8px; box-shadow:0 18px 40px rgba(0,0,0,.5); z-index:7; } #steps.on { display:block; }
   .step { width:100%; min-height:52px; display:flex; align-items:center; gap:12px; text-align:left; background:none; border:0; border-radius:12px; padding:8px 12px; } button.step:hover { background:#333; } .step b { display:block; font-weight:600; } .step > span { min-width:0; } .step .hint { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .tick { width:22px; height:22px; border-radius:50%; flex:none; box-shadow:inset 0 0 0 2px #666; display:grid; place-items:center; } .tick svg { width:13px; height:13px; stroke-width:3.2; display:none; } .step.done .tick { background:var(--text); color:#141414; box-shadow:none; } .step.done .tick svg { display:block; } .step.done b { color:var(--dim); } .step.next .tick { box-shadow:inset 0 0 0 6px var(--acc); }
   .icon { background:none; border:0; width:44px; height:44px; border-radius:12px; display:grid; place-items:center; flex:none; }
@@ -120,7 +120,7 @@
 
   /* timeline */
   #tl { flex:none; background:#1a1a1a; padding:8px 20px 12px; } #tl.off { display:none; }
-  .thead { display:flex; align-items:center; gap:10px; height:40px; } .play { width:34px; height:34px; border-radius:50%; border:0; background:var(--text); color:#141414; font-size:12px; flex:none; }
+  .thead { display:flex; align-items:center; gap:10px; height:40px; } #pplay { width:34px; height:34px; border-radius:50%; border:0; background:var(--text); color:#141414; font-size:12px; flex:none; }
   #ptime { font-variant-numeric:tabular-nums; white-space:nowrap; } #phint { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #tlin { position:relative; user-select:none; cursor:pointer; } #ruler { position:relative; height:18px; font-size:11.5px; color:var(--dim); } #ruler span { position:absolute; transform:translateX(-50%); } #ruler span:first-child { transform:none; }
   #film { display:flex; height:46px; border-radius:8px; overflow:hidden; background:#232323; margin-bottom:5px; } #film canvas { flex:1; min-width:0; height:100%; }
@@ -198,7 +198,7 @@
       <h2 id="pftitle" style="font-size:24px">New project</h2>
       <label class="f" for="pf_folder">Folder</label><div class="pick"><input id="pf_folder" placeholder="The folder you prepared for this video"><button class="btn" id="pf_pick">Choose…</button></div>
       <div class="hint" style="margin-top:6px">The project is saved in this folder. Your files stay where they are.</div>
-      <label class="f" for="pf_name">Name</label><input id="pf_name" placeholder="Timeline name">
+      <label class="f" for="pf_name">Name</label><input id="pf_name" placeholder="Coffee mistakes"><div class="hint" style="margin-top:6px">Keep it short: every timeline name starts with it.</div>
       <div id="pf_clientrow"><label class="f" for="pf_client">Client</label><select id="pf_client"></select></div>
       <div class="hint miss" id="pferr" style="margin-top:10px"></div>
       <div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn" id="pf_cancel">Cancel</button><button class="btn primary" id="pf_ok">Create</button></div>
@@ -265,7 +265,7 @@
       </aside>
     </div>
     <div id="tl">
-      <div class="thead"><button class="play" id="pplay" aria-label="Play or pause" title="Space">▶</button><span id="ptime">0:00.0 / 0:00.0</span><span class="hint" id="phint"></span><button class="btn ghost" id="pproxy" title="Save the timeline as a small video for this preview">Refresh video</button></div>
+      <div class="thead"><button id="pplay" aria-label="Play or pause" title="Space">▶</button><span id="ptime">0:00.0 / 0:00.0</span><span class="hint" id="phint"></span><button class="btn ghost" id="pproxy" title="Save the timeline as a small video for this preview">Refresh video</button></div>
       <div id="tlin"><div id="ruler"></div><div id="film"></div><div id="lanes"></div><div id="phead"></div></div>
     </div>
   </section>
@@ -397,6 +397,8 @@ const Hub = {
   steps(id, list) { Hub.todo[id] = [].concat(list); drawSteps(); },
   todo: {},
   send: text => send(text),
+  // hide the right panel while a tool has nothing to show there
+  side(id, on) { if (Hub.tools[id] && Hub.tools[id].bare !== !on) { Hub.tools[id].bare = !on; drawSide(); } },
 };
 Hub.tools.captions = { id: "captions", label: "Captions", order: 30, icon: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 14h5M15 14h2"/>', placeholder: "Bigger key words…" };
 Hub.tools.graphics = { id: "graphics", label: "Graphics", order: 40, icon: '<circle cx="9" cy="9" r="5.5"/><rect x="11" y="11" width="9.5" height="9.5" rx="2"/>', placeholder: "Big hook, then a list…" };
@@ -415,7 +417,11 @@ function drawSteps() {
   const list = pathSteps(), next = list.find(s => !s.done && !s.optional); if (!list.length) return;
   $("#path").innerHTML = next ? `<i>${list.filter(s => s.done).length} of ${list.length}</i>${esc(next.label)}` : "All steps done"; $("#path").title = "Checklist of this project";
   $("#steps").innerHTML = list.map(s => `<button class="step${s.done ? " done" : s === next ? " next" : ""}" data-id="${esc(s.id || "")}"><span class="tick">${svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>')}</span><span><b>${esc(s.label)}</b>${s.note ? `<span class="hint">${esc(s.note)}</span>` : ""}</span></button>`).join("");
-  $$("#steps .step").forEach(b => b.onclick = () => { openSteps(false); if (b.dataset.id) showTab(b.dataset.id); });
+  $$("#steps .step").forEach((b, i) => b.onclick = e => {
+    e.stopPropagation(); const s = list[i];
+    if (s.toggle) return s.toggle(!s.done);   // a step only a person can confirm: the click ticks it
+    openSteps(false); if (s.id) showTab(s.id);
+  });
   $$("#tabs button").forEach(b => { const own = list.filter(x => x.id === b.dataset.tab); b.classList.toggle("done", own.length > 0 && own.every(x => x.done)); b.classList.toggle("next", own.includes(next)); });
 }
 const openSteps = on => { $("#steps").classList.toggle("on", on); $("#path").setAttribute("aria-expanded", on); };
@@ -462,7 +468,7 @@ function showTab(t, keepSel) {
 // right panel: the selected graphic, or the panel of the open tool
 function drawSide() {
   const t = Hub.tools[Hub.now]; if (!t) return;
-  const own = Hub.now === "graphics" ? "tab-chat" : Hub.now === "captions" ? "tab-titles" : t.side ? "toolside" : "";
+  const own = Hub.now === "graphics" ? "tab-chat" : Hub.now === "captions" ? "tab-titles" : t.side && !t.bare ? "toolside" : "";
   const on = P.sel && ["graphics", "captions"].includes(Hub.now) ? "p-edit" : own;
   $$("#side > .panel").forEach(p => p.classList.toggle("on", p.id === on)); $("#side").classList.toggle("none", !on);
 }
@@ -518,10 +524,10 @@ function drawHero(all) {
   const here = cur && (!tl || s.target?.ok) ? cur : all.find(p => tl && p.name === tl && !p.missing) || (tl ? null : cur);
   const g = here?.graphics || 0;
   $("#herotop").textContent = tl ? "Open in Resolve now" : here ? "Last project" : "";
-  $("#heroname").textContent = here?.name || tl || (s.resolve?.error ? "Open a timeline in Resolve" : "Start with a timeline");
-  $("#herosub").textContent = here ? `${here.client && here.client !== "clean_pills" ? here.client : "No client"}, ${g} graphic${g === 1 ? "" : "s"}` : tl ? "No project for this timeline yet" : "It shows up here, ready to edit.";
+  $("#heroname").textContent = here?.name || tl || "Start a project";
+  $("#herosub").textContent = here ? `${here.client && here.client !== "clean_pills" ? here.client : "No client"}, ${g} graphic${g === 1 ? "" : "s"}` : tl ? "No project for this timeline yet" : "Pick the folder you prepared. Everything stays in it.";
   $("#herobg").style.backgroundImage = here?.thumb ? `url("${thumbUrl(here)}")` : "";
-  $("#herogo").textContent = here ? "Continue editing" : "Start editing"; $("#herogo").style.display = here || tl ? "" : "none";
+  $("#herogo").textContent = here ? "Continue editing" : "New project";
   $("#herogo").onclick = async () => here ? enterProject(await post("/api/project_open", { id: here.id })) : openForm("new");
 }
 const pmsg = t => { $("#pmsg").textContent = $("#pferr").textContent = t || ""; };
@@ -530,7 +536,7 @@ function openForm(kind, p) {
   $("#pform").classList.add("on"); pmsg("");
   $("#pftitle").textContent = kind === "dup" ? `Duplicate “${p.name}”` : "New project";
   $("#pf_ok").textContent = kind === "dup" ? "Duplicate" : "Create";
-  $("#pf_name").value = kind === "dup" ? p.name + " copy" : (r.suggested?.name || ""); $("#pf_folder").value = "";
+  $("#pf_name").value = kind === "dup" ? p.name + " copy" : (r.suggested?.name || "").length > 24 ? "" : r.suggested?.name || ""; $("#pf_folder").value = "";
   $("#pf_clientrow").style.display = kind === "dup" ? "none" : "";
   const cur = window._status?.active_brand;
   $("#pf_client").innerHTML = `<option value="clean_pills">No client</option>` + (r.clients || []).filter(c => c !== "clean_pills").map(c => `<option${c === cur ? " selected" : ""}>${esc(c)}</option>`).join("");
@@ -547,12 +553,12 @@ $("#pf_ok").onclick = async () => {
   const r = formMode.kind === "dup" ? await post("/api/project_duplicate", { ...body, id: formMode.id }) : await post("/api/project_create", { ...body, client: $("#pf_client").value });
   $("#pf_ok").disabled = false;
   if (r.exists) {
-    pmsg("This folder already holds a Motion project. ");
+    pmsg("There is a project in this folder already. ");
     const b = document.createElement("button"); b.className = "btn"; b.textContent = "Open it"; b.onclick = async () => enterProject(await post("/api/project_open", { folder: r.folder })); return $("#pferr").appendChild(b);
   }
   enterProject(r);
 };
-$("#popen").onclick = async () => { const r = await pickDir("Open a Motion project folder"); if (r.path) enterProject(await post("/api/project_open", { folder: r.path })); else if (r.error) pmsg(r.error); };
+$("#popen").onclick = async () => { const r = await pickDir("Open a project folder"); if (r.path) enterProject(await post("/api/project_open", { folder: r.path })); else if (r.error) pmsg(r.error); };
 async function enterProject(r) {
   if (r.error) return pmsg(r.error);
   closeForm(); pmsg(""); editing = null; selected.clear();
@@ -920,7 +926,7 @@ function drawTimeline() {
     const b = document.createElement("div");
     b.className = "blk" + (d.id === P.sel ? " sel" : "") + (isCap(d) ? " cap" : d.template === "Cut" || d.template === "Transition" ? " cut" : "") + ({ rendered: " done", changed: " changed", removed: " gone" }[d.state] || "");
     b.style.left = (d.t0 / P.dur * 100) + "%"; b.style.width = Math.max(0.5, (d.t1 - d.t0) / P.dur * 100) + "%";
-    const txt = EDITABLE[d.template]?.map(k => d.props[k]).find(v => typeof v === "string" && v) || "";
+    const txt = d.template === "Counter" ? `${d.props.prefix || ""}${d.props.value}${d.props.suffix || ""}` : EDITABLE[d.template]?.map(k => d.props[k]).find(v => typeof v === "string" && v) || "";
     b.innerHTML = `<span class="hdl hl"></span>${esc(tname(d))}${txt ? " · " + esc(txt) : ""}<span class="hdl hr"></span>`;
     b.title = `${tname(d)} ${fmtT(d.t0)}–${fmtT(d.t1)}`;
     b.onpointerdown = e => dragBlock(e, d, b);
