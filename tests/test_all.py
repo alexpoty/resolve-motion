@@ -1223,10 +1223,10 @@ def test_selects_from_bin_to_new_timeline():
         s.JOB["error"] = None
         # new timelines, the open one untouched
         r = s.build("speech"); tl = p.tls[-1]
-        assert r["timeline"] == "TL_A_ROLL_SELECTS" and r["clips"] == 2 and p.tl is tl and tl.sets["useCustomSettings"] == "1"
+        assert r["timeline"] == "Back_A_ROLL_SELECTS" and r["clips"] == 2 and p.tl is tl and tl.sets["useCustomSettings"] == "1"
         t = next(t for t in on[0]["takes"] if t["id"] == on[0]["pick"]); i = mp.infos[0]
         assert abs(i["startFrame"] / 25 - t["start"]) < .05 and abs(i["endFrame"] / 25 - t["end"]) < .05
-        assert s.build("speech")["timeline"] == "TL_A_ROLL_SELECTS_2" and s.build("broll")["timeline"] == "TL_B_ROLL_SELECTS"
+        assert s.build("speech")["timeline"] == "Back_A_ROLL_SELECTS_V2" and s.build("broll")["timeline"] == "Back_B_ROLL_SELECTS"
         assert len(old.tracks["video"][0]) == before
         s.choose_locally(); assert sum(x["on"] for x in s.load()["lines"]) == 12 and s.load()["ai"] is None
         good = mp.AppendToTimeline; mp.AppendToTimeline = lambda infos: []; have = len(p.tls); p.tl = old   # a refusal leaves nothing behind
@@ -1245,14 +1245,17 @@ def test_selects_from_bin_to_new_timeline():
         # first step: the footage laid out as it is, by source or as one long timeline
         add(mp.root, "06_TIMELINES"); assert s.plan("project")["groups"] == [{"name": "A_ROLL", "clips": 2}, {"name": "B_ROLL", "clips": 1}]
         s.start("project", layout="each"); _run_selects(s); st = s.state()
-        assert [(r["name"], r["clips"]) for r in st["raw"]] == [("TL_A_ROLL_RAW", 2), ("TL_B_ROLL_RAW", 1)] and where[-2:] == ["06_TIMELINES"] * 2
-        assert p.tl.GetName() == "TL_A_ROLL_RAW" and [c["group"] for c in st["clips"]] == ["B_ROLL", "A_ROLL", "A_ROLL"]
-        s.start("project", layout="one", groups=["B_ROLL"]); _run_selects(s); assert s.state()["raw"] == [{"name": "TL_RAW", "clips": 1}] and len(s.state()["clips"]) == 1
+        assert [(r["name"], r["clips"]) for r in st["raw"]] == [("Back_A_ROLL_RAW", 2), ("Back_B_ROLL_RAW", 1)] and where[-2:] == ["06_TIMELINES"] * 2
+        assert p.tl.GetName() == "Back_A_ROLL_RAW" and [c["group"] for c in st["clips"]] == ["B_ROLL", "A_ROLL", "A_ROLL"]
+        s.start("project", layout="one", groups=["B_ROLL"]); _run_selects(s); assert s.state()["raw"] == [{"name": "Back_RAW", "clips": 1}] and len(s.state()["clips"]) == 1
         s.start("project"); _run_selects(s); assert len(p.tls[-1].tracks["video"][0]) == 1 and s.state()["raw"]     # no new timelines unless asked
-        assert s.build("speech", "each")["timelines"] == ["TL_A_ROLL_SELECTS_4"]
-        r = s.build("all"); assert r["timelines"] == ["TL_A_ROLL_SELECTS_5", "TL_B_ROLL_SELECTS_3"] and p.tl.GetName() == r["timeline"]
-        p.tl.name = "08-01-2027-Patella tendon rehab_A_ROLL_SELECTS_2"; assert s._name(p, "fx3", "RAW") == "08-01-2027-Patella tendon rehab_FX3_RAW"
-        p.tl.name = "Timeline 1"; assert s._name(p, "RAW") == "Back pain_RAW"; p.tl.name = "TL_X"
+        assert s.build("speech", "each")["timelines"] == ["Back_A_ROLL_SELECTS_V4"]
+        r = s.build("all"); assert r["timelines"] == ["Back_A_ROLL_SELECTS_V5", "Back_B_ROLL_SELECTS_V3"] and p.tl.GetName() == r["timeline"]
+        from amg import projects as pj
+        pj.update(name="08-01-2027-Patella tendon rehab"); assert pj.timeline_name("fx3", "RAW") == "Patella_FX3_RAW" and s.state()["short"] == "Patella"
+        pj.set_short_name(" Knee / rehab "); assert pj.timeline_name("ROUGH_CUT") == "Knee_rehab_ROUGH_CUT"; pj.set_short_name(""); assert pj.short_name() == "Patella"
+        was = p.tl; was.DuplicateTimeline = lambda n: mp.CreateEmptyTimeline(n); r = s.next_stage("ASSEMBLY")
+        assert r == {"timeline": "Patella_ASSEMBLY", "from": was.GetName()} and p.tl.GetName() == "Patella_ASSEMBLY" and where[-1] == "06_TIMELINES" and was in p.tls
         monkey(engines, "ask", lambda q, *a: '{"set": {"camera": "static", "steady": 90, "mode": "speech"}, "cannot": "close-ups"}')
         s.tune("only steady close-ups", {}); _run_selects(s); o = s.load()["options"]
         assert (o["camera"], o["steady"], o["mode"]) == ("static", 90, "auto") and "close-ups" in s.JOB["note"]
@@ -1293,6 +1296,7 @@ def test_selects_sources_and_server():
             q = urllib.request.Request(base + path, json.dumps(body).encode() if body is not None else None)
             try: return json.loads(urllib.request.urlopen(q).read())
             except urllib.error.HTTPError as e: return json.loads(e.read())
+        assert call("/api/selects_name", {"short": "Knee"})["short"] == "Knee" and "Unknown stage" in call("/api/selects_stage", {"stage": "X"})["error"]
         assert call("/api/selects_plan", {"source": "folder", "folder": folder})["groups"][0]["clips"]
         assert "error" not in call("/api/selects_find", {"source": "folder", "folder": folder, "mode": "broll"}); _run_selects(s)
         st = call("/api/selects"); assert st["clips"][3]["issue"].startswith("Camera RAW") and len(st["broll"]) == 3 and st["lines"] == []

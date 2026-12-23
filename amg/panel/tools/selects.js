@@ -57,6 +57,8 @@
     m("#sel_lay").innerHTML = [["each", bars([5, 7, 3]), "Separate timelines", g.length > 1 ? on.map(x => x.name).slice(0, 3).join(", ") + (on.length > 3 ? "…" : "") : "Only one source here"], ["one", bars([9]), "One long timeline", "Everything in a row, uncut"], ["none", bars([9], true), "Selects only", "No timelines of raw footage"]]
       .map(([k, pic, t, h]) => `<button data-lay="${k}" aria-pressed="${layout === k}"${k === "each" && g.length < 2 ? " disabled" : ""}>${pic}<div><b>${t}</b><br><span>${esc(h)}</span></div></button>`).join("");
     m("#sel_go").disabled = !n; m("#sel_go").textContent = layout === "none" ? "Find selects" : "Make timelines and find selects";
+    const nm = m("#sel_short").value.trim() || (S && S.short) || "Project";
+    m("#sel_names").textContent = `${nm}_${layout === "none" ? "" : (layout === "each" && on.length ? on[0].name.toUpperCase() + "_" : "") + "RAW, " + nm + "_"}A_ROLL_SELECTS`;
     m("#sel_count").textContent = n ? many(n, "clip") : ""; m("#sel_back").hidden = !(S && S.clips.length);
   }
   async function go() {
@@ -72,6 +74,7 @@
   function draw(r) {
     clearTimeout(timer);
     if (r.error) return say(r.error, true);
+    if (r.short && document.activeElement !== m("#sel_short")) m("#sel_short").value = r.short;
     const none = r.project === false; m("#sel_noproj").hidden = !none;
     if (none) { m("#sel_setup").hidden = m("#sel_work").hidden = m("#sel_result").hidden = true; d("#sel_ctl").hidden = true; return; }
     const first = !S; S = r; const j = r.job, run = j.running, any = r.clips.length > 0;
@@ -139,6 +142,7 @@
         <div id="sel_setup" class="sel-setup" hidden><h2>What footage do we start with?</h2>
           <div><div class="sel-row" style="margin-bottom:12px"><select id="sel_source" aria-label="Where the footage is"><option value="project">All project footage</option><option value="bin">Open bin</option><option value="selected">Selected clips</option><option value="timeline">Open timeline</option><option value="folder">Folder on disk…</option></select><span id="sel_count" class="sel-dim"></span></div><div id="sel_groups" class="sel-row"></div></div>
           <div><h3>Lay it out in Resolve as</h3><div id="sel_lay" class="sel-lay"></div></div>
+          <div class="sel-row"><label for="sel_short">Short name for timelines</label><input type="text" id="sel_short" maxlength="40" style="width:150px"><span id="sel_names" class="sel-dim"></span></div>
           <div class="sel-row"><select id="sel_mode" aria-label="What to look for"><option value="auto">Speech and B-roll</option><option value="speech">Speech only</option><option value="broll">B-roll only</option></select>
             <select id="sel_language" aria-label="Language"><option value="">Auto language</option><option value="en">English</option><option value="ru">Russian</option><option value="uk">Ukrainian</option></select>
             <select id="sel_model" aria-label="Speech recognition"><option value="small">Fast listening</option><option value="medium">Accurate listening</option><option value="large">Best listening</option></select></div>
@@ -162,6 +166,7 @@
       M.onkeydown = e => { if (e.key === "Escape" && !m(".sel-player").hidden) shut(); };
       M.onchange = async e => {
         if (e.target.dataset.take) { const [id, take] = e.target.dataset.take.split(",").map(Number); return send("line", { id, take }); }
+        if (e.target.id === "sel_short") { await send("name", { short: e.target.value }); return drawSetup(); }
         if (e.target.id !== "sel_source") return;
         if (e.target.value === "folder") {
           const f = await post("/api/pick_folder", { prompt: "Choose the folder with your footage" }).catch(() => ({ error: "The hub is not answering" }));
@@ -177,9 +182,11 @@
           <label><span>Camera</span><select id="sel_camera"><option value="any">Any</option><option value="static">Static and handheld</option><option value="moving">Moving</option></select></label><div class="sel-dim">Measured on this Mac. No Claude limit used.</div></div>
         <div id="sel_s" class="sel-side" style="min-height:0"><h2>What the video should say</h2><textarea id="sel_brief" aria-label="What the video should say" placeholder="Reel about back pain, strongest line first"></textarea>
           <label><span>Length, seconds</span><input type="number" id="sel_seconds" min="0" max="3600" placeholder="Any"></label><div id="sel_ai" class="sel-dim"></div><button class="btn" id="sel_meaning">Choose by meaning</button><button class="btn" id="sel_local">Best take of every line</button></div>
-        <div class="sel-end"><div id="sel_msg2" class="sel-dim" role="status"></div><div class="seg" id="sel_out"><button data-out="one">Together</button><button data-out="each">By source</button></div><div id="sel_sum" class="sel-dim"></div><button class="btn primary" id="sel_build">Build a selects timeline</button></div></div>`;
+        <div class="sel-end"><div id="sel_msg2" class="sel-dim" role="status"></div><div class="seg" id="sel_out"><button data-out="one">Together</button><button data-out="each">By source</button></div><div id="sel_sum" class="sel-dim"></div><button class="btn primary" id="sel_build">Build a selects timeline</button>
+          <details class="sel-dim"><summary style="cursor:pointer">Copy the open timeline as the next stage</summary><div class="seg" style="margin-top:10px"><button data-stage="ASSEMBLY">Assembly</button><button data-stage="ROUGH_CUT">Rough cut</button><button data-stage="FINAL_CUT">Final cut</button></div></details></div></div>`;
       D.onclick = async e => {
         const b = e.target.closest("button"); if (!b) return;
+        if (b.dataset.stage) { say("Copying in Resolve…"); const r = await ask("stage", { stage: b.dataset.stage }); return r.error ? say(r.error, true) : say(`Open in Resolve: ${r.timeline}, a copy of ${r.from}`); }
         if (b.dataset.out) { out = b.dataset.out; draw(S); } else if (b.id === "sel_meaning") meaning(); else if (b.id === "sel_local") send("local");
         else if (b.id === "sel_build") {
           b.disabled = true; say("Building in Resolve…"); const r = await ask("build", { what: "all", layout: out }); b.disabled = false;

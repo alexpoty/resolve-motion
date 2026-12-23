@@ -121,6 +121,30 @@ def known_folders() -> list:
     return [e["folder"] for e in _registry()["projects"]]
 
 
+STAGES = ("ASSEMBLY", "ROUGH_CUT", "FINAL_CUT")     # what the selects become, in order
+
+
+def short_name() -> str:
+    """The project's name inside timeline names. The user's own, else the first real word of the project's name:
+    "08-01-2027-Patella tendon rehab" -> "Patella"."""
+    p = active() or {}
+    if p.get("short"):
+        return p["short"]
+    name = p.get("name") or ""
+    word = next((w for w in re.split(r"[\W_]+", name) if len(w) > 2 and not w[0].isdigit()), None)
+    return word or rb.safe_name(name) or "Project"
+
+
+def set_short_name(name: str) -> None:
+    """Empty = back to the name found by itself."""
+    update(short=re.sub(r"[^\w.-]+", "_", name.strip()).strip("_")[:40])
+
+
+def timeline_name(*parts: str) -> str:
+    """One scheme for all timelines of a project: <short name>_<what it is>, like Patella_A_ROLL_SELECTS."""
+    return "_".join([short_name(), *(re.sub(r"[\s-]+", "_", x.strip()).upper() for x in parts if x)])
+
+
 def home_of(folder: str) -> str | None:
     """Where a project keeps its graphics inside the user's own folder structure (see _graphics_home)."""
     return (_read(_meta_file(folder), None) or {}).get("home")
