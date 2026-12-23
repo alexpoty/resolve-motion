@@ -4,6 +4,7 @@ Run:  python -m amg.server        (stdio, for Claude Desktop / Claude Code)
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import threading
@@ -21,9 +22,14 @@ from . import explainer as ex
 from . import remotion_render as rr
 from . import hyperframes_render as hfr
 from . import layout
+from . import cuts
+from . import footage
+from . import subtitle_styles as subst
 from . import drafts
+from . import effects as fxs
 from . import fusion as fx
 from . import images as im
+from . import projects
 from . import resolve_bridge as rb
 
 INSTRUCTIONS = """Motion graphics for expert / explainer talking-head videos in DaVinci Resolve
@@ -47,8 +53,12 @@ Downloaded stock images keep a .credits.json with author/license next to them.""
 
 mcp = _Server("resolve-motion", instructions=INSTRUCTIONS)
 _lock = threading.Lock()
-_state: dict = {"analysis": None}
-STATE_FILE = os.path.join(rb.WORK_DIR, "last_analysis.json")
+_state: dict = {"analysis": None, "file": None}
+
+
+def _state_file() -> str:
+    """The last audio analysis belongs to the project, so one video never reuses another's speech."""
+    return os.path.join(rb.project_paths()["previews"], "last_analysis.json")
 
 
 def _safe(fn):
@@ -69,10 +79,12 @@ def _safe(fn):
 
 
 def _analysis() -> au.Analysis:
-    a = _state["analysis"]
-    if a is None and os.path.exists(STATE_FILE):
-        with open(STATE_FILE, encoding="utf-8") as fh:
-            a = _state["analysis"] = au.Analysis.from_json(fh.read())
+    f = _state_file()
+    a = _state["analysis"] if _state["file"] == f else None
+    if a is None and os.path.exists(f):
+        with open(f, encoding="utf-8") as fh:
+            a = au.Analysis.from_json(fh.read())
+        _state.update(analysis=a, file=f)
     if a is None:
         raise rb.ResolveError("No audio analysis yet. Call analyze_audio first.")
     return a
@@ -107,8 +119,15 @@ def _range(start_sec, end_sec):
 @mcp.tool()
 @_safe
 def resolve_status() -> dict:
-    """Check the connection to DaVinci Resolve: version, open project, timeline, fps, resolution."""
-    return rb.status()
+    """Check the connection to DaVinci Resolve: version, open project, timeline, fps, resolution.
+    motion_project: the project open in the panel; if "matches" is false, tell the user before doing anything."""
+    st = rb.status()
+    p = projects.active()
+    if p:
+        t = projects.target_state()
+        st["motion_project"] = {"name": p["name"], "folder": p["folder"], "matches": t["ok"],
+                                **{k: v for k, v in t.items() if k in ("reason", "timeline", "project")}}
+    return st
 
 
 @mcp.tool()
@@ -130,9 +149,8 @@ def analyze_audio(path: str | None = None, timeline_offset_sec: float = 0.0) -> 
     f = rb.fps()
     src = path or rb.render_timeline_audio()
     a = _shift(au.analyze(src, f), 0.0 if path is None else timeline_offset_sec)
-    _state["analysis"] = a
-    os.makedirs(rb.WORK_DIR, exist_ok=True)
-    with open(STATE_FILE, "w", encoding="utf-8") as fh:
+    _state.update(analysis=a, file=_state_file())
+    with open(_state["file"], "w", encoding="utf-8") as fh:
         fh.write(a.to_json())
     return {"audio_file": src, **a.summary()}
 
@@ -212,23 +230,39 @@ def add_clip_zoom_shake(clip_track: int = 1, at_sec: float = 0.0, band: str = "b
 
 @mcp.tool()
 @_safe
-def transcribe_words(path: str | None = None, language: str | None = None, model: str = "small") -> dict:
-    """Speech to words with timestamps (Whisper). path=None uses the last analyzed audio, or renders
-    the timeline mix. Times are timeline seconds when the timeline mix is used.
+def transcribe_words(path: str | None = None, language: str | None = None, model: str = "small",
+                     refresh: bool = False) -> dict:
+    """Speech to words with timestamps (Whisper). path=None transcribes the timeline mix; the result is
+    saved with the project and returned at once next time while the timeline's sound is unchanged
+    (refresh=True forces a new run). Times are timeline seconds when the timeline mix is used.
     language like 'ru', 'uk', 'en' or None for auto."""
     from . import transcribe
+    prev = rb.project_paths()["previews"]
+    sig = None
     if path:
         src = path
-    elif _state["analysis"] is not None or os.path.exists(STATE_FILE):
-        src = _analysis().path
     else:
+        rb.require_target()
+        sig = {"timeline": rb.timeline().GetName(), "sound": rb.sound_signature(), "language": language, "model": model}
+        if not refresh:
+            try:
+                with open(os.path.join(prev, "words_meta.json"), encoding="utf-8") as fh:
+                    fresh = json.load(fh) == sig
+                with open(os.path.join(prev, "words.json"), encoding="utf-8") as fh:
+                    w = json.load(fh)
+                if fresh and len(w) >= 3:
+                    return {"count": len(w), "words": w, "saved": True}
+            except (OSError, ValueError):
+                pass
         src = rb.render_timeline_audio()
     w = transcribe.words(src, language, model)
     res = {"count": len(w), "words": w}
     if not path:  # timeline times: keep them for eg_subtitles
         try:
-            with open(os.path.join(rb.project_paths()["previews"], "words.json"), "w", encoding="utf-8") as fh:
+            with open(os.path.join(prev, "words.json"), "w", encoding="utf-8") as fh:
                 json.dump(w, fh, ensure_ascii=False)
+            with open(os.path.join(prev, "words_meta.json"), "w", encoding="utf-8") as fh:
+                json.dump(sig, fh, ensure_ascii=False)
         except Exception:
             pass
     if len(w) < 3:
@@ -272,9 +306,8 @@ def place_image(source: str, at_sec: float, duration_sec: float = 2.0, animation
                 track: int | None = None, keyword: str = "", credits: dict | None = None) -> dict:
     """Put an image on the timeline at `at_sec` with animation (pop, kenburns, slide_up, fade).
     source: local path or http(s) URL (downloaded into the project's images/<keyword> folder).
-    The file is imported into the Media Pool under AMG/images/<keyword>."""
+    The file is imported into the Media Pool bin named after the timeline."""
     kw = im.safe_name(keyword or "misc")
-    proj = im.safe_name(rb.project().GetName())
     if source.startswith(("http://", "https://")):
         dest = os.path.join(rb.project_paths()["images"], kw)
         path = im.download(source, dest, keyword or "image", credits)
@@ -282,7 +315,8 @@ def place_image(source: str, at_sec: float, duration_sec: float = 2.0, animation
         path = os.path.expanduser(source)
         if not os.path.exists(path):
             raise rb.ResolveError(f"File not found: {path}")
-    item = rb.import_media([path], f"AMG/images/{kw}")[0]
+    rb.require_target()
+    item = rb.import_media([path])[0]
     track = rb.ensure_track(track, t0=at_sec, t1=at_sec + duration_sec)
     it = rb.place_clip(item, at_sec, duration_sec, track)
     g = fx.image_anim(int(round(duration_sec * rb.fps())), animation)
@@ -313,6 +347,7 @@ def brand_save(name: str, settings: dict, base: str | None = None, activate: boo
     kit = bk.save(rb.WORK_DIR, name, settings, base)
     if activate:
         bk.activate(rb.WORK_DIR, name)
+        projects.update(client=name)
     return {"saved": name, "active": activate, "kit": kit}
 
 
@@ -320,7 +355,9 @@ def brand_save(name: str, settings: dict, base: str | None = None, activate: boo
 @_safe
 def brand_use(name: str) -> dict:
     """Make a saved brand kit active for all following graphics."""
-    return {"active": name, "kit": bk.activate(rb.WORK_DIR, name)}
+    kit = bk.activate(rb.WORK_DIR, name)
+    projects.update(client=name)
+    return {"active": name, "kit": kit}
 
 
 @mcp.tool()
@@ -372,6 +409,8 @@ def _set_panel_setting(key: str, value) -> None:
     except Exception:
         st = {}
     st[key] = value
+    if key == "look":
+        projects.update(look=value)
     with open(p, "w", encoding="utf-8") as fh:
         json.dump(st, fh, ensure_ascii=False, indent=1)
     try:
@@ -388,27 +427,216 @@ def _panel_setting(key: str, default):
         return default
 
 
-def render_and_place(template: str, props: dict, t0: float, t1: float, track: int | None, brand: str | None,
-                     engine: str) -> dict:
-    """Final render of a template to ProRes 4444 (alpha) and placement on the timeline."""
+def _render_file(template: str, props: dict, t0: float, t1: float, brand: str | None, engine: str) -> str:
     kit = _kit(brand)
     w, h = rb.resolution()
-    f = rb.fps()
     out = os.path.join(rb.project_paths()["renders"], f"{template}_{int(time.time() * 1000)}.mov")
-    if engine == "hyperframes":
-        hfr.render_clip(template, props, kit, w, h, f, t1 - t0, out)
-    else:
-        rr.render_clip(template, props, kit, w, h, f, t1 - t0, out)
-    item = rb.import_media([out], "AMG/graphics")[0]
+    if template in ("Cut", "Shot"):
+        props = (cuts if template == "Cut" else fxs).prepare(props, t0, t1, final=True)
+    src = props.get("srcPath")
+    if src and os.path.exists(src):  # the shared image cache may have been cleaned since the draft was made
+        props = {**props, "src": src if engine == "hyperframes" else rr.stage_asset(src)}
+    (hfr if engine == "hyperframes" else rr).render_clip(template, props, kit, w, h, rb.fps(), t1 - t0, out)
+    return out
+
+
+def _import_graphic(path: str):
+    item = rb.import_media([path])[0]
     try:
         item.SetClipProperty("Alpha mode", "Straight")
     except Exception:
         pass
+    return item
+
+
+def render_and_place(template: str, props: dict, t0: float, t1: float, track: int | None, brand: str | None,
+                     engine: str) -> dict:
+    """Final render of a template to ProRes 4444 (alpha) and placement on the timeline."""
+    rb.require_target()
+    out = _render_file(template, props, t0, t1, brand, engine)
     track = rb.ensure_track(track, t0=t0, t1=t1)
-    it = rb.place_clip(item, t0, t1 - t0, track)
+    it = rb.place_clip(_import_graphic(out), t0, t1 - t0, track)
     s, e = rb.item_times(it)
     return {"ok": True, "renderer": engine, "template": template, "file": out, "track": track,
-            "start_sec": round(s, 3), "end_sec": round(e, 3)}
+            "item": rb.uid(it), "start_sec": round(s, 3), "end_sec": round(e, 3)}
+
+
+def _placed_here(d: dict) -> bool:
+    """The clip was put on the timeline that is open now (not on the original of a relinked project)."""
+    p = d.get("placed") or {}
+    now = {"name": rb.timeline().GetName(), "uid": rb.uid(rb.timeline())}
+    return bool(p) and not projects._differs(p.get("timeline"), now)
+
+
+def render_draft(d: dict) -> dict:
+    """Render a graphic from the list and remember its clip. A clip rendered earlier is replaced on the
+    same track, wherever the user has moved it since."""
+    rb.require_target()
+    sync_placed(only=d["id"])
+    d = drafts.get(d["id"]) or d
+    old_track, old = rb.find_item(d["placed"].get("item"), d["placed"]["file"]) if _placed_here(d) else (None, None)
+    t0, t1, key = d["t0"], d["t1"], drafts.render_key(d)
+    if old is None:
+        res = render_and_place(d["template"], d["props"], t0, t1, d["track"], d["brand"], d["engine"])
+    else:
+        out = _render_file(d["template"], d["props"], t0, t1, d["brand"], d["engine"])
+        new = _import_graphic(out)
+        # the user may have edited the timeline while the render was running
+        old_track, old = rb.find_item(d["placed"].get("item"), d["placed"]["file"])
+        back = None
+        if old is not None:
+            s, e = rb.item_times(old)
+            back = (old.GetMediaPoolItem(), s, e - s, old_track)
+            rb.delete_item(old)
+        try:
+            track = old_track if old_track and rb.track_is_free(old_track, t0, t1) else rb.free_track(t0, t1)
+            it = rb.place_clip(new, t0, t1 - t0, track)
+        except Exception:
+            if back:
+                rb.place_clip(*back)
+            raise
+        s, e = rb.item_times(it)
+        res = {"ok": True, "renderer": d["engine"], "template": d["template"], "file": out, "track": track,
+               "item": rb.uid(it), "start_sec": round(s, 3), "end_sec": round(e, 3), "replaced": back is not None}
+    tl = rb.timeline()
+    drafts.patch(d["id"], removed=None, placed={
+        "file": res["file"], "item": res["item"], "track": res["track"], "t0": t0, "t1": t1, "key": key,
+        "start": res["start_sec"], "end": res["end_sec"], "at": time.time(),
+        "timeline": {"name": tl.GetName(), "uid": rb.uid(tl)}})
+    if covers_frame(d):
+        res["lifted"] = _lift_over(res["track"], t0, t1, d["id"])
+    return res
+
+
+def covers_frame(d: dict) -> bool:
+    """Graphics that fill the whole picture: they belong under subtitles and other text."""
+    return d["template"] in ("Cut", "Shot", "TitleCard") or d["template"] == "Scene" and d["props"].get("covers") == "full"
+
+
+def _lift_over(track: int, t0: float, t1: float, but: str) -> int:
+    """Motion's own clips lying under a full-frame clip would vanish behind it: put them on a track above."""
+    n = 0
+    for d in drafts.load():
+        if d["id"] == but or not d.get("placed") or d.get("removed") or covers_frame(d) or not _placed_here(d) \
+                or d["placed"]["end"] <= t0 or d["placed"]["start"] >= t1:
+            continue
+        at, it = rb.find_item(d["placed"].get("item"), d["placed"]["file"])
+        if it is None or at >= track:
+            continue
+        s, e = rb.item_times(it)
+        media, new_track = it.GetMediaPoolItem(), rb.free_track(s, e, above=track)
+        rb.delete_item(it)
+        try:
+            new = rb.place_clip(media, s, e - s, new_track)
+        except Exception:
+            new, new_track = rb.place_clip(media, s, e - s, at), at
+        drafts.patch(d["id"], placed={**d["placed"], "item": rb.uid(new), "track": new_track})
+        n += new_track != at
+    return n
+
+
+def sync_placed(only: str | None = None) -> None:
+    """Follow what the user did with rendered clips in Resolve: moved or trimmed -> update the times,
+    deleted -> mark as removed."""
+    slack = 1.5 / rb.fps()
+    for d in drafts.load():
+        if (only and d["id"] != only) or not d.get("placed") or not _placed_here(d):
+            continue
+        p = d["placed"]
+        track, it = rb.find_item(p.get("item"), p["file"])
+        if it is None:
+            if not d.get("removed"):
+                drafts.patch(d["id"], removed=True)
+            continue
+        s, e = (round(x, 3) for x in rb.item_times(it))
+        fields = {"removed": None} if d.get("removed") else {}
+        moved = abs(s - p["start"]) > slack or abs(e - p["end"]) > slack
+        if moved:
+            fields["placed"] = {**p, "start": s, "end": e, "track": track, "t0": s, "t1": e}
+            if abs(d["t0"] - p["t0"]) < 0.02 and abs(d["t1"] - p["t1"]) < 0.02:  # not re-timed in the panel too
+                fields.update(t0=s, t1=e)
+                same = p["key"] == drafts.render_key(d)
+                if same:  # trimming in Resolve is not a reason to render again
+                    fields["placed"]["key"] = drafts.render_key({**d, "t0": s, "t1": e})
+        if fields:
+            drafts.patch(d["id"], **fields)
+
+
+def render_all_graphics(progress=None) -> list:
+    rb.require_target()
+    sync_placed()  # clips the user deleted in Resolve are not brought back by "Render all"
+    return drafts.render_all(render_draft, progress)
+
+
+def _muted_file() -> str:
+    return os.path.join(rb.project_paths()["previews"], "muted.json")
+
+
+def restore_muted() -> None:
+    """Switch the graphics clips back on after a preview render (also one that was interrupted)."""
+    f = _muted_file()
+    if not os.path.exists(f):
+        return
+    with open(f, encoding="utf-8") as fh:
+        m = json.load(fh)
+    if not projects._differs(m["timeline"], {"name": rb.timeline().GetName(), "uid": rb.uid(rb.timeline())}):
+        for x in m["clips"]:
+            _, it = rb.find_item(x["item"], x["file"])
+            if it is not None:
+                it.SetClipEnabled(True)
+        os.unlink(f)
+
+
+@contextlib.contextmanager
+def graphics_hidden():
+    """Switch Motion's clips off while Resolve renders the footage. Yields False when it can't be done
+    (all or nothing: never only a part of them)."""
+    rb.require_target()
+    restore_muted()
+    sync_placed()
+    clips = []
+    for d in drafts.load():
+        if d.get("placed") and not d.get("removed") and _placed_here(d):
+            _, it = rb.find_item(d["placed"].get("item"), d["placed"]["file"])
+            try:
+                if it is not None and it.GetClipEnabled():
+                    clips.append((d["placed"], it))
+            except Exception:  # Resolve without this call
+                yield False
+                return
+    if not clips:
+        yield True
+        return
+    tl = rb.timeline()
+    with open(_muted_file(), "w", encoding="utf-8") as fh:
+        json.dump({"timeline": {"name": tl.GetName(), "uid": rb.uid(tl)},
+                   "clips": [{"item": p.get("item"), "file": p["file"]} for p, _ in clips]}, fh, ensure_ascii=False)
+    try:
+        hidden = all([bool(it.SetClipEnabled(False)) for _, it in clips])
+        if not hidden:
+            restore_muted()
+        yield hidden
+    finally:
+        restore_muted()
+
+
+def render_clean_proxy(out_dir: str) -> tuple[str, bool]:
+    """Preview video without our own graphics (the player draws them live on top).
+    Returns (path, True when the graphics could not be hidden and are burnt in)."""
+    with graphics_hidden() as hidden:
+        return rb.render_timeline_proxy(out_dir), not hidden
+
+
+def remove_graphic(did: str) -> bool:
+    """Delete a graphic; if it was rendered, its clip leaves the timeline too (the file stays in renders)."""
+    d = drafts.get(did)
+    if d and d.get("placed") and not d.get("removed"):
+        rb.require_target()
+        if _placed_here(d):
+            _, it = rb.find_item(d["placed"].get("item"), d["placed"]["file"])
+            if it is not None:
+                rb.delete_item(it)
+    return drafts.remove(did)
 
 
 TEXT_TEMPLATES = {"TitleCard", "Caption", "Headline", "Stack", "Kinetic", "List", "BigWord", "ImageCard", "LowerThird", "Counter"}
@@ -490,16 +718,46 @@ def reference_frames(reference_id: str, start_sec: float, end_sec: float, n: int
     return {"image": out, "frames": n, "every_sec": round(dur / n, 3)}
 
 
+def _subtitle_place(y: float | None, t0: float, t1: float) -> tuple:
+    """Height of the subtitles (under the face) and the times when another graphic needs that spot."""
+    w_, h_ = rb.resolution()
+    paths = rb.project_paths()
+    if y is None:
+        fb, _ = layout.face_zone(paths, t0, t1)
+        y = round(max(layout.SAFE_BOTTOM + 0.05, min(0.36, fb - 0.09)), 3)
+    band = (y - 0.05, y + 0.05)
+    hide = []
+    for d in drafts.on_screen():
+        if d["t1"] <= t0 or d["t0"] >= t1 or d["template"] in ("Cut", "Shot", "Transition", "Subtitles", "Styled") or d["props"].get("effect"):
+            continue
+        if d["template"] == "Scene":
+            lo, hi = d["props"].get("zone") or (0.0, 1.0)
+            if d["props"].get("covers") == "full":
+                lo, hi = (0.0, 1.0) if not d["props"].get("keep_subtitles") else (2.0, 2.0)
+        elif d["template"] in TEXT_TEMPLATES and d["props"].get("y") is not None:
+            hh = layout.height(d["template"], d["props"], w_ / h_)
+            lo, hi = d["props"]["y"] - hh / 2, d["props"]["y"] + hh / 2
+        else:
+            continue
+        if lo < band[1] and hi > band[0]:
+            hide.append([round(d["t0"] - t0, 3), round(d["t1"] - t0, 3)])
+    return y, hide
+
+
 @mcp.tool()
 @_safe
 def eg_subtitles(start_sec: float | None = None, end_sec: float | None = None, words: list[dict] | None = None,
                  max_words: int = 3, y: float | None = None, highlight: list[str] | None = None,
+                 style: str | None = None, hook_sec: float = 3.0, accents: list[list[float]] | None = None,
                  boxed: bool | None = None, renderer: str = "auto", brand: str | None = None,
                  track: int | None = None) -> dict:
     """Subtitles for the whole video (or a range) in the current look (copied reel style when there
     is one), laid out WITH the other graphics: they sit under the face and step aside while another
     graphic covers their spot. Call it LAST, after the other graphics. words: timeline-time words
-    (default: the last transcribe_words of the timeline). highlight: words to accent."""
+    (default: the last transcribe_words of the timeline). highlight: the key words (one per phrase at most,
+    as spoken). With a client selected, the client's own subtitle style is used (style: its name; default the
+    one marked active). It has three roles: hook for the first hook_sec seconds (0 = none), main, and accent
+    for the few strongest moments: accents=[[start_sec, end_sec], ...], 2-5 per minute, whole phrases."""
     if words is None:
         try:
             with open(os.path.join(rb.project_paths()["previews"], "words.json"), encoding="utf-8") as fh:
@@ -511,6 +769,16 @@ def eg_subtitles(start_sec: float | None = None, end_sec: float | None = None, w
         raise rb.ResolveError("No words in that range")
     t0 = start_sec if start_sec is not None else max(0.0, ws[0]["start"] - 0.05)
     t1 = end_sec if end_sec is not None else ws[-1]["end"] + 0.3
+    look = _panel_setting("look", "clean")
+    made = subst.pick(rb.WORK_DIR, style) if style or look != "reel" else None
+    if style and not made:
+        raise rb.ResolveError(f"No subtitle style called {style}. See subtitle_styles.")
+    if made and default_engine() == "hyperframes" and renderer in ("auto", "hyperframes"):
+        first = ws[0]["start"]
+        rel = subst.phrases(ws, made, t0, first + hook_sec if hook_sec and first < 1.5 else -1.0, accents or [],
+                            {h.lower().strip(".,!?:;") for h in (highlight or [])})
+        y, hide = _subtitle_place(y, t0, t1)
+        return _remotion_overlay("Styled", {"chunks": rel, "style": made, "y": y, "hide": hide}, t0, t1, track, brand, "hyperframes")
     chunks, cur = [], []
     for w in ws:
         cur.append(w)
@@ -528,19 +796,7 @@ def eg_subtitles(start_sec: float | None = None, end_sec: float | None = None, w
         b = min(b, c[-1]["end"] - t0 + 0.6)
         rel.append({"text": text, "start": round(a, 3), "end": round(max(a + 0.2, b), 3),
                     "highlight": [w for w in text.split() if w.lower().strip(".,!?:") in hl]})
-    w_, h_ = rb.resolution()
-    paths = rb.project_paths()
-    if y is None:
-        fb, _ = layout.face_zone(paths)
-        y = round(max(layout.SAFE_BOTTOM + 0.05, min(0.36, fb - 0.09)), 3)
-    band = (y - 0.05, y + 0.05)
-    hide = []
-    for d in drafts.load():
-        if d["template"] in TEXT_TEMPLATES and d["props"].get("y") is not None:
-            hh = layout.height(d["template"], d["props"], w_ / h_)
-            lo, hi = d["props"]["y"] - hh / 2, d["props"]["y"] + hh / 2
-            if lo < band[1] and hi > band[0] and d["t1"] > t0 and d["t0"] < t1:
-                hide.append([round(d["t0"] - t0, 3), round(d["t1"] - t0, 3)])
+    y, hide = _subtitle_place(y, t0, t1)
     props = {"chunks": rel, "y": y, "hide": hide}
     if boxed is not None:
         props["boxed"] = boxed
@@ -551,13 +807,13 @@ def _auto_place(template: str, props: dict, t0: float, t1: float) -> dict:
     """y (and image width) chosen automatically: under/over the face, clear of other graphics."""
     try:
         w, h = rb.resolution()
-        others = drafts.load() if _panel_setting("preview_first", True) else []
+        others = drafts.on_screen()
         paths = rb.project_paths()
     except Exception:
         return props
     aspect = w / h
     if template == "ImageCard" and props.get("w") is None:
-        fb, ft = layout.face_zone(paths)
+        fb, ft = layout.face_zone(paths, t0, t1)
         room = max(layout.SAFE_TOP - ft, fb - layout.SAFE_BOTTOM) - 0.04
         for cand in (0.62, 0.52, 0.44, 0.36, 0.3):
             if layout.height(template, {"w": cand}, aspect) <= room:
@@ -580,7 +836,7 @@ def _remotion_overlay(template: str, props: dict, t0: float, t1: float, track: i
     """Make a graphic. In preview mode (panel setting, default on) it becomes a DRAFT with a still
     preview that the user approves in the panel; otherwise it is rendered and placed right away."""
     eng = _pick_engine(template, renderer or getattr(_RENDERER, "value", "auto"))
-    if props.get("y") is None:
+    if props.get("y") is None and template not in ("Cut", "Scene", "Shot"):
         props = _auto_place(template, props, t0, t1)
     if eng == "hyperframes":
         props = _with_look(props)
@@ -590,40 +846,302 @@ def _remotion_overlay(template: str, props: dict, t0: float, t1: float, track: i
                 "preview": d.get("preview"), "preview_error": d.get("preview_error"),
                 "note": "Saved as a draft with a preview. The user reviews drafts in the panel and presses "
                         "Render all (or asks you to call render_drafts)."}
-    return render_and_place(template, props, t0, t1, track, brand, eng)
+    rb.require_target()
+    d = drafts.add(template, props, t0, t1, track, brand, eng, _kit(brand), preview=False)
+    try:
+        return {**render_draft(d), "draft": d["id"]}
+    except Exception:
+        drafts.remove(d["id"])
+        raise
 
 
 @mcp.tool()
 @_safe
 def list_drafts() -> dict:
-    """Graphics waiting for approval (preview mode): id, template, times, text props, preview image path."""
-    return {"drafts": drafts.load()}
+    """All graphics of this project: id, template, times, text props, preview image path and state:
+    draft (waiting for approval) | rendered (on the timeline) | changed (edited after rendering, render
+    again to replace the clip) | removed (the user deleted the clip in Resolve)."""
+    try:
+        if projects.target_state()["ok"]:
+            sync_placed()
+    except rb.ResolveError:
+        pass
+    return {"drafts": drafts.with_state()}
 
 
 @mcp.tool()
 @_safe
 def update_draft(draft_id: str, props: dict | None = None, start_sec: float | None = None,
                  end_sec: float | None = None) -> dict:
-    """Change a draft (props merged in, e.g. {"text": "..."}; or new times) and refresh its preview."""
+    """Change a graphic (props merged in, e.g. {"text": "..."}; or new times) and refresh its preview.
+    Works for rendered ones too: render_drafts then replaces the clip on the timeline."""
     return drafts.update(draft_id, props, start_sec, end_sec, kit_for=_kit)
 
 
 @mcp.tool()
 @_safe
 def delete_draft(draft_id: str) -> dict:
-    """Remove a draft."""
-    return {"ok": drafts.remove(draft_id)}
+    """Remove a graphic. If it is already rendered, its clip is removed from the timeline as well."""
+    return {"ok": remove_graphic(draft_id)}
 
 
 @mcp.tool()
 @_safe
 def render_drafts() -> dict:
-    """Render ALL drafts for real and place them on the timeline. Only when the user approved."""
-    return {"results": drafts.render_all(
-        lambda d: render_and_place(d["template"], d["props"], d["t0"], d["t1"], d["track"], d["brand"], d["engine"]))}
+    """Render ALL new and changed graphics and place them on the timeline (changed ones replace their old
+    clips). Only when the user approved."""
+    return {"results": render_all_graphics()}
+
+
+# ------------------------------------------------------- look first, then design
+@mcp.tool()
+@_safe
+def analyze_footage(refresh: bool = False) -> dict:
+    """Watch the video: shots between cuts with their light (0 dark .. 1 bright) and detail per screen zone,
+    main colors, how the picture moves at the start and end of each shot, plus contact sheets (open them with
+    Read: every row is one shot, start / middle / end). Free of AI cost and saved with the project; it is
+    returned at once while the edit is unchanged. After looking, write what you saw with save_shot_notes."""
+    return footage.analyze(refresh)
+
+
+@mcp.tool()
+@_safe
+def save_shot_notes(notes: list[dict]) -> dict:
+    """Write down what the shots show, once per video: [{"shot": 1, "what": "speaker at a desk, medium shot",
+    "topic": "...", "mood": "calm", "face_bottom": 0.5, "face_top": 0.78 (y: 0 bottom .. 1 top, leave out when
+    there is no face), "subject_x": 0.5, "subject_y": 0.6, "subject_size": 0.3 (part of the frame height),
+    "free": "bottom left", "avoid": "hands show the exercise"}]. Auto layout then keeps every graphic off the face of
+    the shot it is on, and transitions aim at the subjects."""
+    return footage.save_notes(notes)
+
+
+@mcp.tool()
+@_safe
+def timeline_markers() -> dict:
+    """Markers the user put on the timeline: the usual way to say "a transition here" or leave a note."""
+    return {"markers": rb.markers()}
+
+
+CRAFT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "craft")
+
+
+@mcp.tool()
+@_safe
+def craft_guide(topic: str = "index") -> dict:
+    """The studio's motion design handbook. Read "motion" before animating, "scenes" before eg_scene (it has the
+    full toolkit reference and worked examples), "backgrounds", "3d", "transitions", "effects", "subtitles", "review"."""
+    names = sorted(f[:-3] for f in os.listdir(CRAFT_DIR) if f.endswith(".md"))
+    if topic not in names:
+        return {"topics": names}
+    with open(os.path.join(CRAFT_DIR, topic + ".md"), encoding="utf-8") as fh:
+        return {"topic": topic, "text": fh.read()}
+
+
+@mcp.tool()
+@_safe
+def plan_graphics(items: list[dict], idea: str = "", examples: list[dict] | None = None) -> dict:
+    """Save the plan BEFORE making graphics; the user sees the reasons in Preview. idea: one sentence, the visual
+    idea that ties this video together. items, in order: [{"start": 3.2, "end": 6.0, "say": "what is said",
+    "show": "what appears", "background": "none|full|scrim", "three_d": false, "why": "one short reason"}].
+    Moments where nothing should appear are part of the plan too: {"show": "nothing", "why": "personal story"}.
+    examples: what you took from found references: [{"url": "...", "took": "technique only"}]."""
+    plan = {"idea": idea, "items": items, "examples": examples or [], "made": time.strftime("%Y-%m-%d %H:%M")}
+    with open(os.path.join(rb.project_paths()["previews"], "plan.json"), "w", encoding="utf-8") as fh:
+        json.dump(plan, fh, ensure_ascii=False, indent=1)
+    warn = []
+    shown = [i for i in items if str(i.get("show", "")).lower() != "nothing"]
+    full = [i for i in shown if i.get("background") == "full"]
+    minutes = max(0.5, (max((i.get("end", 0) for i in items), default=0)) / 60)
+    if sum(bool(i.get("three_d")) for i in shown) > 2 * minutes:
+        warn.append("More than two 3D moments per minute: keep the strongest ones")
+    if len(shown) > 4 and len(full) > len(shown) / 2:
+        warn.append("More than half of the graphics hide the speaker with a full background")
+    return {"ok": True, "graphics": len(shown), "warnings": warn}
+
+
+@mcp.tool()
+@_safe
+def add_reference(url: str) -> dict:
+    """Load a video, reel or page you found as a reference: returns a contact sheet to look at (open it with Read).
+    Take techniques from it (timing, how things enter, composition), never its artwork, texts or brand."""
+    from . import references as refs_lib
+    r = refs_lib.add_link(url, refs_lib.frame_sheet)
+    return {k: r.get(k) for k in ("id", "name", "kind", "preview", "note")}
+
+
+@mcp.tool()
+@_safe
+def review_graphic(draft_id: str) -> dict:
+    """Check your own work: the graphic over the real footage at 6 moments (entrance, landed, middle, exit) as one
+    image, plus automatic findings (covers the face, touches the edge, empty, nearly invisible). Open the image with
+    Read, and fix what a strict art director would send back."""
+    d = drafts.get(draft_id)
+    if not d:
+        raise rb.ResolveError("No such graphic")
+    return drafts.review(d, _kit(d["brand"]))
+
+
+@mcp.tool()
+@_safe
+def subtitle_styles(again: bool = False) -> dict:
+    """The active client's three subtitle styles (made from the client's colors and fonts on first use). Every
+    style has the roles hook, main and accent. again=True makes a new local set."""
+    name = bk.active_name(rb.WORK_DIR)
+    if not bk.is_saved(rb.WORK_DIR, name):
+        raise rb.ResolveError("Subtitle styles belong to a client: the user picks or adds one in Clients")
+    return {"client": name, **subst.for_client(rb.WORK_DIR, name, again), "allowed": {
+        **{k: list(v) for k, v in subst.ALLOWED.items()}, **{k: list(v) for k, v in subst.NUMBERS.items()},
+        **{k: "true/false" for k in subst.FLAGS}}}
+
+
+@mcp.tool()
+@_safe
+def save_subtitle_styles(styles: list[dict], active: int = 0) -> dict:
+    """Replace the active client's subtitle styles with ones you designed for this client (1-6, three is usual, clearly different
+    from each other): [{"name": "Clinic calm", "note": "for whom / when", "hook": {...}, "main": {...}, "accent": {...}}].
+    Keys and values: see subtitle_styles().allowed. Saved with the client; using them later needs no AI."""
+    if not 1 <= len(styles) <= 6:
+        raise rb.ResolveError("Give 1 to 6 styles")
+    name = bk.active_name(rb.WORK_DIR)
+    old = bk.load(rb.WORK_DIR, name).get("subtitles") or {}
+    return {"client": name, **subst.store(rb.WORK_DIR, name, {"styles": styles, "active": active,
+                                                              "take": old.get("take", 0), "by": "claude"})}
 
 
 # ------------------------------------------------------- explainer graphics
+@mcp.tool()
+@_safe
+def eg_scene(start_sec: float, end_sec: float, html: str, js: str, css: str = "", covers: str = "overlay",
+             zone: list[float] | None = None, three: bool = False, images: dict[str, str] | None = None,
+             title: str = "", why: str = "", keep_subtitles: bool = False, brand: str | None = None,
+             track: int | None = None) -> dict:
+    """A scene designed for exactly this moment: your own HTML/CSS/SVG/canvas/3D driven by the motion toolkit M.
+    Read craft_guide("scenes") first. covers: "overlay" (transparent, footage stays visible; set
+    zone=[bottom, top] in 0..1, the band it uses) or "full" (its own background, call M.ground()).
+    three=True loads three.js for M.three(). images: {"cup": path or URL from find_images}, used as {{cup}} in html/css/js.
+    title: 2-4 words the user sees in the list. why: one sentence, why this moment needs it."""
+    if covers not in ("overlay", "full"):
+        raise rb.ResolveError('covers is "overlay" or "full"')
+    if covers == "overlay" and not zone:
+        raise rb.ResolveError("Say which band the overlay uses: zone=[bottom, top], 0 bottom .. 1 top")
+    local = {}
+    for name, path in (images or {}).items():
+        if not name.isidentifier():
+            raise rb.ResolveError(f"Image name {name!r}: letters and digits only")
+        if path.startswith(("http://", "https://")):
+            path = im.download(path, os.path.join(rb.project_paths()["images"], "scenes"), name)
+        local[name] = os.path.expanduser(path)
+        if not os.path.isfile(local[name]):
+            raise rb.ResolveError(f"File not found: {path}")
+    return _remotion_overlay("Scene", {
+        "html": html, "css": css, "js": js, "covers": covers, "zone": sorted(zone) if zone else None, "three": bool(three),
+        "images": local, "title": title, "why": why,
+        "keep_subtitles": keep_subtitles}, start_sec, end_sec, track, brand, "hyperframes")
+
+
+@mcp.tool()
+@_safe
+def eg_cut(at_sec: float, style: str = "whip", duration: float | None = None, direction: str | None = None,
+           focus_a: list[float] | None = None, focus_b: list[float] | None = None, size_a: float | None = None,
+           size_b: float | None = None, shape: str = "round", color: str | None = None, why: str = "",
+           brand: str | None = None, track: int | None = None) -> dict:
+    """Transition made of the footage itself on both sides of a cut (snaps to the nearest cut within 0.6 s).
+    Only where the user asked for transitions; read craft_guide("transitions") to choose. style: whip (camera whips,
+    energy) | zoom (dive into a detail) | push (next shot slides over) | shape (brand shape opens the next shot) |
+    slats | match (subject of A becomes subject of B; needs similar framing) | roll | light (warm light leak) |
+    focus (soft, for a change of place or time). focus_a / focus_b: [x, y from the top] of the subject, 0..1.
+    size_a / size_b: subject height in the frame (match). Left out, they come from the shot notes."""
+    if style not in cuts.STYLES:
+        raise rb.ResolveError(f"style: {', '.join(cuts.STYLES)}")
+    if footage.load() is None:
+        footage.analyze()
+    footage.fresh_proxy()
+    cut, a, b = footage.nearest_cut(at_sec)
+    note = None if a else "No cut here: the transition runs inside one shot"
+    d = max(0.3, min(1.2, duration or cuts.LENGTH[style]))
+    if a:  # never longer than the shots around it
+        d = min(d, 1.6 * min(a["end"] - a["start"], b["end"] - b["start"]))
+
+    def focus(shot):
+        seen = (shot or {}).get("seen") or {}
+        return [seen["subject_x"], round(1 - seen["subject_y"], 3)] if "subject_x" in seen and "subject_y" in seen else None
+
+    if not direction:  # carry on the movement the shot already has
+        moves = (a or {}).get("moves_at_end", "still")
+        direction = moves if moves != "still" else ("up" if style == "push" else "left")
+    f = rb.fps()
+    half = max(3, round(d * f / 2))
+    t0 = max(0.0, (round(cut * f) - half) / f)
+    props = {"style": style, "cut": round(cut, 4), "direction": direction, "shape": shape, "color": color, "why": why,
+             "focusA": focus_a or focus(a), "focusB": focus_b or focus(b),
+             "sizeA": size_a or ((a or {}).get("seen") or {}).get("subject_size"),
+             "sizeB": size_b or ((b or {}).get("seen") or {}).get("subject_size")}
+    cuts.clean_plates()
+    res = _remotion_overlay("Cut", props, t0, t0 + 2 * half / f, track, brand, "hyperframes")
+    return {**res, "cut_sec": round(cut, 3), **({"note_cut": note} if note else {})}
+
+
+@mcp.tool()
+@_safe
+def eg_effect(start_sec: float, effects: list[dict], end_sec: float | None = None, why: str = "",
+              track: int | None = None) -> dict:
+    """An effect on the footage or over it. Read craft_guide("effects") first. effects: one, or a few that hit
+    together: [{"kind": "push", "at": 0, "dur": 0.9, "strength": 1, "x": 0.5, "y": 0.4}, {"kind": "rgb"}]; at counts from
+    start_sec. On the picture itself (made of the video's own frames, up to 4 s): push (fast zoom with motion blur), shake,
+    rgb, glitch, focus (out of focus and back), wave, bw, leak (warm light), trail, smear (long shutter), freeze. Over the picture, any length:
+    flash, burst, ring, lines, dust, grain, vignette, bars; for the film ones give end_sec.
+    For a graphic use add_effects. Only where the moment asks for it; say why in one sentence."""
+    fx = fxs.clean(effects, "footage")
+    if not fx:
+        raise rb.ResolveError("Give at least one effect")
+    f = rb.fps()
+    need = fxs.length(fx)
+    if end_sec is None and need is None:
+        raise rb.ResolveError("This effect lasts as long as you say: give end_sec")
+    d = end_sec - start_sec if end_sec is not None else need + (0.1 if fxs.needs_picture(fx) else 0.05)
+    t0 = max(0.0, round(start_sec * f) / f)
+    t1 = t0 + max(4, round(d * f)) / f
+    fx = fxs.clean(fx, "footage", t1 - t0)
+    if not fxs.needs_picture(fx):
+        return _remotion_overlay("Scene", {"html": "", "css": "", "js": "", "covers": "overlay", "effect": True, "fx": fx,
+                                           "title": " + ".join(e["kind"] for e in fx).capitalize(), "why": why},
+                                 t0, t1, track, None, "hyperframes")
+    if t1 - t0 > fxs.MAX_FOOTAGE + 0.01:
+        raise rb.ResolveError(f"An effect on the footage lasts up to {fxs.MAX_FOOTAGE:.0f} s; use a shorter moment")
+    other = next((x for x in drafts.on_screen() if x["template"] in ("Cut", "Shot") and x["t0"] < t1 - 0.01 and x["t1"] > t0 + 0.01), None)
+    if other:
+        raise rb.ResolveError(f"There is already a {'transition' if other['template'] == 'Cut' else 'footage effect'} at "
+                              f"{other['t0']:.2f}-{other['t1']:.2f} s ({other['id']}). Change that one: add_effects")
+    footage.fresh_proxy()
+    cuts.clean_plates()
+    return _remotion_overlay("Shot", {"fx": fx, "why": why}, t0, t1, track, None, "hyperframes")
+
+
+@mcp.tool()
+@_safe
+def add_effects(draft_id: str, effects: list[dict] | None = None, motion_blur: float | None = None) -> dict:
+    """Effects on a graphic you made (scene, template, subtitles, transition, footage effect). effects replaces its list;
+    [] takes them away: [{"kind": "shine", "target": ".t", "at": 0.9}, {"kind": "shake", "at": 1.2, "strength": 0.6}].
+    Seconds count from the start of the graphic. target: a CSS selector inside it (none = the whole graphic).
+    Kinds: shake, punch, rgb, glitch, focus, wave, bw, glow, shine, flash, leak, burst, ring, lines, dust, grain, vignette.
+    motion_blur: 0 off, 1 like a film camera (default, always on), 2 strong. Read craft_guide("effects")."""
+    d = drafts.get(draft_id)
+    if not d:
+        raise rb.ResolveError("No such graphic")
+    if d["engine"] != "hyperframes":
+        raise rb.ResolveError("Effects work on HyperFrames graphics")
+    props = {}
+    if effects is not None:
+        props["fx"] = fxs.clean(effects, "footage" if d["template"] == "Shot" else "graphic", d["t1"] - d["t0"])
+        if d["template"] == "Shot" and not props["fx"]:
+            raise rb.ResolveError("A footage effect without effects is empty: use delete_draft")
+    if motion_blur is not None:
+        props["blur"] = max(0.0, min(2.0, float(motion_blur)))
+    r = drafts.update(draft_id, props, kit_for=_kit)
+    return {"draft": r["id"], "effects": r["props"].get("fx", []), "motion_blur": r["props"].get("blur", 1), "preview": r.get("preview"),
+            "preview_error": r.get("preview_error")}
+
+
 @mcp.tool()
 @_safe
 def eg_caption(text: str, start_sec: float, end_sec: float, highlight: list[str] | None = None,
@@ -739,9 +1257,12 @@ def eg_big_word(text: str, start_sec: float, end_sec: float, y: float | None = N
 @mcp.tool()
 @_safe
 def project_folder(path: str | None = None) -> dict:
-    """Where this project's rendered graphics and downloaded images are saved: the folder the
-    user picked in the plugin settings + project name. Pass path to override for this project."""
+    """Where this project's rendered graphics and downloaded images are saved: the folder of the Motion
+    project open in the panel. path (only when no Motion project is open): use another folder."""
     if path:
+        if projects.active():
+            raise rb.ResolveError("The files belong to the open Motion project. To use another folder, the user "
+                                  "creates or opens a project there (Projects tab).")
         rb.set_project_dir(path)
     return {"project": rb.project().GetName(), **rb.project_paths()}
 
@@ -817,22 +1338,22 @@ def eg_focus_brackets(start_sec: float, end_sec: float, x: float = 0.5, y: float
 @_safe
 def eg_image_card(source: str, start_sec: float, end_sec: float, x: float = 0.5, y: float | None = None,
                   w: float | None = None, frame: str = "card", tilt: float = 0.0, caption: str | None = None,
-                  float_px: float = 6.0, keyword: str = "", credits: dict | None = None,
+                  float_px: float = 0.0, keyword: str = "", credits: dict | None = None,
                   renderer: str = "auto", brand: str | None = None, track: int | None = None) -> dict:
     """Image as a designed element: rounded card with shadow, polaroid, or phone frame, springing in,
     slow Ken Burns zoom, gentle float. source: local path or URL (downloaded to the project folder).
     frame: card | polaroid | phone | none. tilt in degrees."""
     kw = im.safe_name(keyword or "misc")
-    proj = im.safe_name(rb.project().GetName())
     if source.startswith(("http://", "https://")):
         path = im.download(source, os.path.join(rb.project_paths()["images"], kw), keyword or "image", credits)
     else:
         path = os.path.expanduser(source)
         if not os.path.exists(path):
             raise rb.ResolveError(f"File not found: {path}")
-    src = rr.stage_asset(path)
+    # HyperFrames reads the project's own picture; only Remotion needs a copy in its public folder
+    src = os.path.abspath(path) if _pick_engine("ImageCard", renderer) == "hyperframes" else rr.stage_asset(path)
     res = _remotion_overlay("ImageCard", {"src": src, "x": x, "y": y, "w": w, "frame": frame, "tilt": tilt,
-                                          "caption": caption, "floatPx": float_px}, start_sec, end_sec, track, brand,
+                                          "caption": caption, "floatPx": float_px, "srcPath": path}, start_sec, end_sec, track, brand,
                              renderer)
     res["image"] = path
     return res

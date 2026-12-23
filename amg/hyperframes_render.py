@@ -18,7 +18,9 @@ _DEV = os.path.normpath(os.path.join(HERE, "..", "hyperframes"))
 HF_DIR = os.environ.get("AMG_HYPERFRAMES_DIR") or (
     _DEV if os.path.isfile(os.path.join(_DEV, "templates.js"))
     else os.path.expanduser("~/Movies/ResolveMotion/hyperframes"))
-TEMPLATES = ["Caption", "Headline", "Stack", "Kinetic", "List", "ImageCard", "Subtitles", "TitleCard", "Transition"]
+TEMPLATES = ["Caption", "Headline", "Stack", "Kinetic", "List", "ImageCard", "Subtitles", "TitleCard", "Transition",
+             "Scene", "Cut", "Styled", "Shot"]
+SCRIPTS = {"Scene": "scene.js", "Cut": "cut.js", "Styled": "subs.js", "Shot": "shot.js"}  # built on motion.js; the rest live in templates.js
 LOOKS = {
     # calm editorial look: one clean sans
     "clean": {"sans": {"family": "Inter", "style": "SemiBold"}, "display": {"family": "Inter", "style": "ExtraBold"}},
@@ -80,6 +82,49 @@ def _fonts_css(kit: dict, dest: str) -> str:
     return "\n".join(css)
 
 
+def _js(obj) -> str:
+    """JSON that is safe inside a <script> tag."""
+    return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "<\\!--")
+
+
+def _local_files(props: dict, dest: str) -> dict:
+    """Copy the pictures a scene or a cut uses next to its page.
+    Scene: images {"name": path} -> "img/name.ext" (also replaced in html/css/js as {{name}}).
+    Cut: a, b = lists of frame files."""
+    out = {}
+    if props.get("images"):
+        os.makedirs(os.path.join(dest, "img"), exist_ok=True)
+        rel = {}
+        for name, path in props["images"].items():
+            rel[name] = f"img/{name}{os.path.splitext(path)[1].lower()}"
+            shutil.copyfile(path, os.path.join(dest, rel[name]))
+        for k in ("html", "css", "js"):
+            text = props.get(k) or ""
+            for name, r in rel.items():
+                text = text.replace("{{" + name + "}}", r)
+            out[k] = text
+        out["images"] = rel
+    for side in ("a", "b"):
+        if isinstance(props.get(side), list):
+            os.makedirs(os.path.join(dest, side), exist_ok=True)
+            out[side] = []
+            for i, path in enumerate(props[side]):
+                r = f"{side}/{i:03d}{os.path.splitext(path)[1].lower()}"
+                shutil.copyfile(path, os.path.join(dest, r))
+                out[side].append(r)
+    return out
+
+
+def _shutter(template: str, props: dict) -> str:
+    """Attributes that make the renderer blur whatever moves fast along its real path, like a camera shutter.
+    props.blur: 0 = off, 1 = film look (default), 2 = strong. Cut and Shot draw their own, from real frames."""
+    blur = props.get("blur")
+    blur = 1.0 if blur is None else max(0.0, min(2.0, float(blur)))
+    if template in ("Cut", "Shot") or props.get("lite") or not blur:
+        return ""
+    return f' data-motion-blur="on" data-motion-blur-shutter="{round(270 * blur)}"'
+
+
 def build_project(template: str, props: dict, kit: dict, width: int, height: int,
                   duration_sec: float, dest: str) -> str:
     if template not in TEMPLATES:
@@ -93,7 +138,27 @@ def build_project(template: str, props: dict, kit: dict, width: int, height: int
             name = "img" + os.path.splitext(full)[1].lower()
             shutil.copyfile(full, os.path.join(dest, name))
             props = {**props, "src": name}
-    for f in ("templates.js", "base.css"):
+    libs = []
+    if template in SCRIPTS:
+        script = SCRIPTS[template]
+        files = ["motion.js", "fx.js", script, "base.css"]
+        for plug in ("CustomEase", "DrawSVGPlugin", "MorphSVGPlugin"):
+            f = os.path.join(HF_DIR, f"{plug}.min.js")
+            if os.path.exists(f) and (plug == "CustomEase" or plug in str(props.get("js") or "")):
+                shutil.copyfile(f, os.path.join(dest, f"{plug}.min.js"))
+                libs.append(f"{plug}.min.js")
+        if props.get("three"):
+            files.append("three.bundle.js")
+            libs.append("three.bundle.js")
+        libs += ["fx.js", "motion.js"]
+        props = {**props, **_local_files(props, dest)}
+    else:
+        script = "templates.js"
+        files = [script, "base.css"]
+        if props.get("fx"):
+            files.append("fx.js")
+            libs.append("fx.js")
+    for f in files:
         shutil.copyfile(os.path.join(HF_DIR, f), os.path.join(dest, f))
     gs = os.path.join(HF_DIR, "gsap.min.js")
     if not os.path.exists(gs):
@@ -103,20 +168,24 @@ def build_project(template: str, props: dict, kit: dict, width: int, height: int
     P = {k: v for k, v in props.items() if v is not None}
     P.update(template=template, width=width, height=height, duration=duration_sec)
     dur = f"{duration_sec:.3f}"
+    # a custom scene has no business on the network: only its own files load
+    csp = ('<meta http-equiv="Content-Security-Policy" content="img-src \'self\' data: blob:; media-src \'self\' data: blob:; '
+           'font-src \'self\' data:; frame-src \'none\'; connect-src \'none\'; form-action \'none\'">\n') if template == "Scene" else ""
     html = f"""<!doctype html>
 <html lang="en"><head><meta charset="UTF-8" />
 <meta name="viewport" content="width={width}, height={height}" />
-<script src="gsap.min.js"></script>
+{csp}<script src="gsap.min.js"></script>
+{"".join(f'<script src="{x}"></script>' for x in libs)}
 <link rel="stylesheet" href="base.css" />
 <style>{fonts}
 html,body{{width:{width}px;height:{height}px}}</style>
 </head><body>
-<div id="root" data-composition-id="main" data-start="0" data-duration="{dur}" data-width="{width}" data-height="{height}">
+<div id="root" data-composition-id="main" data-start="0" data-duration="{dur}" data-width="{width}" data-height="{height}"{_shutter(template, props)}>
   <div id="stage" class="clip" data-start="0" data-duration="{dur}" data-track-index="0"></div>
 </div>
-<script>window.P = {json.dumps(P, ensure_ascii=False)}; window.K = {json.dumps(kit, ensure_ascii=False)};
+<script>window.P = {_js(P)}; window.K = {_js(kit)};
 window.__timelines = window.__timelines || {{}};</script>
-<script src="templates.js"></script>
+<script src="{script}"></script>
 </body></html>"""
     with open(os.path.join(dest, "index.html"), "w", encoding="utf-8") as fh:
         fh.write(html)
@@ -133,8 +202,12 @@ def render_clip(template: str, props: dict, kit: dict, width: int, height: int, 
             env.setdefault("HYPERFRAMES_BROWSER_PATH", os.environ["AMG_BROWSER_EXECUTABLE"])
         fps_arg = "30000/1001" if abs(fps - 29.97) < 0.01 else "24000/1001" if abs(fps - 23.976) < 0.01 \
             else "60000/1001" if abs(fps - 59.94) < 0.01 else str(int(round(fps)))
-        r = subprocess.run([_bin(), "render", work, "--format", "mov", "--fps", fps_arg, "-o", out_path, "--quiet"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
+        cmd = [_bin(), "render", work, "--format", "mov", "--fps", fps_arg, "-o", out_path, "--quiet"]
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
+        if (r.returncode != 0 or not os.path.exists(out_path)) and _shutter(template, props):
+            # a graphic without motion blur is better than none
+            r = subprocess.run([*cmd, "--page-motion-blur", "off"], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=timeout, env=env)
         if r.returncode != 0 or not os.path.exists(out_path):
             raise RenderError((r.stderr or r.stdout)[-1500:])
         return out_path
@@ -142,10 +215,11 @@ def render_clip(template: str, props: dict, kit: dict, width: int, height: int, 
         shutil.rmtree(work, ignore_errors=True)
 
 
-def render_still(template: str, props: dict, kit: dict, width: int, height: int, duration_sec: float,
-                 at_sec: float, out_path: str, timeout: int = 180) -> str:
-    """One transparent PNG frame at at_sec (for previews before the real render)."""
+def render_stills(template: str, props: dict, kit: dict, width: int, height: int, duration_sec: float,
+                  times: list, timeout: int = 240) -> list:
+    """Transparent PNG frames (PIL images) at the given seconds, in one go."""
     import glob
+    from PIL import Image
     work = tempfile.mkdtemp(prefix="amg_hfs_")
     snap = os.path.join(work, "_snap")
     try:
@@ -153,12 +227,26 @@ def render_still(template: str, props: dict, kit: dict, width: int, height: int,
         env = rr._env()
         if os.environ.get("AMG_BROWSER_EXECUTABLE"):
             env.setdefault("HYPERFRAMES_BROWSER_PATH", os.environ["AMG_BROWSER_EXECUTABLE"])
-        r = subprocess.run([_bin(), "snapshot", work, "--at", f"{max(0.0, at_sec):.3f}", "--no-end", "-o", snap],
+        at = [f"{max(0.0, min(duration_sec - 0.01, t)):.3f}" for t in times]
+        r = subprocess.run([_bin(), "snapshot", work, "--at", ",".join(at), "--no-end", "-o", snap],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
-        pngs = sorted(glob.glob(os.path.join(snap, "**", "*.png"), recursive=True))
+        out = r.stdout + r.stderr
+        if "SCENE ERROR" in out:
+            raise RenderError("The scene's script failed: " + out.split("SCENE ERROR:", 1)[1].strip().splitlines()[0][:400])
+        pngs = [p for p in sorted(glob.glob(os.path.join(snap, "**", "*.png"), recursive=True)) if "sheet" not in os.path.basename(p)]
         if r.returncode != 0 or not pngs:
-            raise RenderError((r.stderr or r.stdout)[-1500:] or "snapshot produced no image")
-        shutil.copyfile(pngs[0], out_path)
-        return out_path
+            raise RenderError(out[-1500:] or "snapshot produced no image")
+        ims = []
+        for p in pngs:
+            with Image.open(p) as im:
+                ims.append(im.convert("RGBA"))
+        return ims
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def render_still(template: str, props: dict, kit: dict, width: int, height: int, duration_sec: float,
+                 at_sec: float, out_path: str, timeout: int = 180) -> str:
+    """One transparent PNG frame at at_sec (for previews before the real render)."""
+    render_stills(template, props, kit, width, height, duration_sec, [at_sec], timeout)[0].save(out_path)
+    return out_path

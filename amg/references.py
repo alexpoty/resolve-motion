@@ -23,6 +23,23 @@ VIDEO_HOSTS = ("instagram.com", "tiktok.com", "youtube.com", "youtu.be", "vimeo.
 VID_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 
 
+def frame_sheet(video: str, out_dir: str, n: int = 12) -> str:
+    """Contact sheet of n frames (one image = far fewer tokens than n images)."""
+    from .audio import ffmpeg_exe
+    ff = ffmpeg_exe()
+    probe = subprocess.run([ff, "-i", video], capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
+    m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", probe)
+    dur = (int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))) if m else 10.0
+    fps = max(n / max(dur, 0.1), 0.05)
+    cols = 4 if n > 9 else 3
+    rows = (n + cols - 1) // cols
+    out = os.path.join(out_dir, os.path.splitext(os.path.basename(video))[0] + "_frames.jpg")
+    subprocess.run([ff, "-v", "error", "-y", "-i", video, "-vf",
+                    f"fps={fps:.4f},scale=360:-2,tile={cols}x{rows}:padding=6:color=white",
+                    "-frames:v", "1", "-q:v", "4", out], check=True)
+    return out
+
+
 def _dir() -> str:
     return rb.project_paths()["references"]
 

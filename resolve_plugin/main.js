@@ -30,7 +30,7 @@ function startBackend() {
 
 function createWindow() {
   const win = new BrowserWindow({
-    width: 520, height: 880, title: 'Resolve Motion', backgroundColor: '#1b1b1e',
+    width: 1360, height: 860, minWidth: 520, minHeight: 600, title: 'Resolve Motion', backgroundColor: '#141414',
     webPreferences: { nodeIntegration: false, contextIsolation: true },
   });
   const tryLoad = (n) => ping((ok) => {
