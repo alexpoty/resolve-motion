@@ -146,6 +146,7 @@ def listen(folder: str, paths: list) -> None:
                     continue
                 if k:
                     projects._write(_file(folder), {**known(folder), k: kind})
+            JOB["done"] = len(paths)
         finally:
             JOB["running"] = False
     threading.Thread(target=run, daemon=True, name="speech").start()
