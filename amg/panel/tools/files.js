@@ -82,7 +82,7 @@
     const steps = q(box, "steps"); steps.innerHTML = "";
     if (!s.project) { q(box, "state").textContent = "Create or open a project first."; q(box, "list").innerHTML = q(box, "check").innerHTML = ""; return; }
     if (s.found) {
-      const bins = button("Set up Resolve bins", () => run("bins", {}, binned), s.bins_missing > 0); bins.disabled = !s.structured || s.bins_missing === 0; steps.append(bins);
+      const bins = button("Create structure", () => run("bins", {}, binned), s.bins_missing > 0); bins.disabled = !s.structured || s.bins_missing === 0; steps.append(bins);
       const sort = button("Sort files…", look, !(s.bins_missing > 0)); sort.disabled = !s.loose; steps.append(sort);
     }
     steps.append(button("Change folder…", async () => { const p = await pick("Main folder of this video project", s.media); if (p) run("folder", { path: p }); }));
@@ -111,9 +111,11 @@
     c.innerHTML = "";
     if (!k || !k.steps.length) return;
     const line = document.createElement("div"); line.className = "files-line";
-    line.innerHTML = `<label for="files-short">Timeline names start with</label><input id="files-short" style="width:160px" value="${esc(k.short)}"><span class="hint">${esc(k.short)}_A_ROLL_SELECTS, ${esc(k.short)}_ROUGH_CUT</span>`;
-    line.querySelector("input").onchange = e => { const name = e.target.value; e.target.blur(); run("short", { name }, r => `New timelines will start with ${r.short}. Existing ones keep their names.`); };
-    c.append(line);
+    line.innerHTML = `<label for="files-short">Short project name</label><input id="files-short" style="width:160px" value="${esc(k.short)}"><span class="hint">${esc(k.short)}_A_ROLL_SELECTS</span>`;
+    line.querySelector("input").onchange = e => { const name = e.target.value; e.target.blur(); run("short", { name }, r => `New selects will start with ${r.short}. Existing timelines keep their names.`); };
+    const size = document.createElement("label"); size.className = "files-check"; size.innerHTML = `<input type="checkbox" ${k.full ? "checked" : ""}> Big project: assembly, rough cut and final cut as separate timelines`;
+    size.querySelector("input").onchange = e => { const full = e.target.checked; e.target.blur(); run("size", { full }); };
+    c.append(line, size);
     if (!k.steps.find(x => x.id === "cache").done) {
       const l = document.createElement("div"); l.className = "files-line";
       l.innerHTML = `<span style="flex:1">Resolve keeps its cache outside this project</span>`;

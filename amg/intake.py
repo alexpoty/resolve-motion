@@ -993,6 +993,10 @@ def handle(what: str, data: dict, settings: dict, save_settings, busy: bool) -> 
             checklist.tick(data.get("id", ""), bool(data.get("on")))
         elif what == "cache":
             out = checklist.use_project_cache()
+        elif what == "suggest":  # {path}: client and short name for the new project form
+            out = naming.suggest(data.get("path") or "")
+        elif what == "size":  # {full}: a big project with assembly and rough cut, or a simple video
+            checklist.set_full(bool(data.get("full")))
         elif what == "short":  # {name}: short project name for timelines
             _open_project()
             out = {"short": naming.set_short_name(data.get("name", ""))}
