@@ -186,7 +186,7 @@
       catch (e) { return say("The hub is not answering", true); }
     }
   }
-  const saved = r => r.error || say(`Saved in ${r.folder}: ${r.file}`);
+  const saved = r => r.error ? say(r.error, true) : say(`Saved in ${r.folder}: ${r.file}`);
 
   Hub.tool({
     id: "brief", label: "Brief", order: 5, timeline: false, placeholder: "Funnier, shorter…",
@@ -215,7 +215,7 @@
         if (x.do === "idea") { const r = await send("idea", { title: "" }); if (!r.error) { const t = m(`[data-k="t_${r.idea}"]`); t.scrollIntoView({ block: "center" }); t.focus(); } return; }
         if (x.do === "noidea") { const r = await send("idea", { id: x.id, delete: true }); if (!r.error) { msg = "Deleted."; undo = true; drawMsg(); } return; }
         if (x.do === "restore") return send("restore", {});
-        if (x.do === "save") return saved(await send("export", { what: x.id ? "script" : "shots", id: x.id, as: x.as }));
+        if (x.do === "save") { if (!await flush()) return; say("Saving…"); return saved(await call("export", { what: x.id ? "script" : "shots", id: x.id, as: x.as })); }
         if (x.do === "clients") return Hub.open("clients");
         if (x.do === "niche") { about = !about; await flush(); return draw(S); }
         if (x.do === "openings") { openings = !openings; return draw(S); }
