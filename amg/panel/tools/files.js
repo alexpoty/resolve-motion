@@ -2,7 +2,7 @@
 (() => {
   let box, side, timer = 0, plan = null, note = "", made = false;
   const css = `
-    .files-page { max-width:760px; margin:0 auto; padding:24px 20px; }
+    .files-page { max-width:760px; margin:0 auto; padding:24px 20px 110px; }
     .files-steps { display:flex; gap:8px; flex-wrap:wrap; margin:16px 0; }
     .files-row { display:flex; gap:10px; align-items:center; padding:5px 0; }
     .files-row > span:first-child { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

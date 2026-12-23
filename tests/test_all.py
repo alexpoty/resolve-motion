@@ -1065,3 +1065,239 @@ def test_pro_mode_opens_the_web_and_fast_does_not():
         assert "MODE: PRO" in pro[-1] and "Never put the client's name" in pro[-1] and "MODE: FAST" in fast[-1]
     finally:
         engines.find_claude = old
+
+
+# ------------------------------------------------------------ selects
+def _said(*parts):
+    """Words with times: numbers are pauses in seconds."""
+    out, t = [], 0.5
+    for x in parts:
+        if isinstance(x, (int, float)):
+            t += x; continue
+        for w in x.split():
+            out.append({"text": w, "start": round(t, 2), "end": round(t + .28, 2)}); t += .32
+    return out
+
+RAW_A = ("Today we will talk about", 1.2, "Today we will talk about lower back", 1, "sorry, one more time", 1,
+         "Today we will talk about lower back pain and why it happens.", 1.5, "Um most people uh think it is the spine.", 1,
+         "Most people think it is the spine.", 1, "But the real reason is weak muscles.", 1, "Call me today for a free consultation.", 1,
+         "Do three simple exercises every morning.", 1, "Do three simple exercises every", 1, "Drink more water during the day.", 1,
+         "Sleep on your side with a pillow.", 1, "Avoid heavy lifting for a week.", 1, "See a doctor if it still hurts.", 1,
+         "Walk ten minutes after lunch.", 1, "Call me today for a free consultation.")
+RAW_B = ("But the real reason is weak muscles.", 1, "Stretch your hips twice a day.", 1, "Do three simple exercises every morning.")
+
+
+def _lines(*clips):
+    from amg import takes as tk
+    out = []
+    for g in tk.group([tk.phrases(_said(*c), i) for i, c in enumerate(clips)]):
+        ms = tk.score([tk.measure(t, g["ref"]) for t in g["takes"]])
+        said = [" ".join(w["text"] for p in t for w in p["words"]) for t in g["takes"]]
+        out.append((said, tk.best(ms), ms))
+    return out
+
+
+def test_takes_are_grouped_and_the_best_is_chosen():
+    L = _lines(RAW_A, RAW_B)
+    assert [len(s) for s, _, _ in L] == [3, 2, 2, 1, 1, 3, 1, 1, 1, 1, 1, 1]
+    assert L[0][0][L[0][1]].endswith("why it happens.") and L[1][0][L[1][1]].startswith("Most")
+    assert L[3][0] == ["Stretch your hips twice a day."]          # found only in clip B: goes after its neighbour
+    assert not any("sorry" in t for s, _, _ in L for t in s)      # said to the crew
+    three = L[5]; assert three[0][1].endswith("every") and "Broken off" in three[2][1]["why"] and three[1] != 1
+    assert sum("consultation" in s[0] for s, _, _ in L) == 2      # said twice on purpose, far apart
+    ru = _lines(("Сегодня мы сегодня мы поговорим о болях в спине.", 1, "так, ещё раз", 1, "Сегодня мы поговорим про боли в спине.", 1,
+                 "Главная причина это слабые мышцы. Их нужно укреплять каждый день.", 1.2, "Главная причина это слабые мышцы, их нужно укреплять каждый день."))
+    assert [len(s) for s, _, _ in ru] == [3, 2] and ru[0][1] == 2 and "Broken off" in ru[0][2][0]["why"]
+
+
+def _clip(path, secs=14, sound=True):
+    """0-4 s sharp and still, 4-8 s pan, 8-11 s shaky, 11-14 s out of focus."""
+    import subprocess
+    from PIL import Image, ImageDraw, ImageFilter
+    rng = np.random.default_rng(5)
+    im = Image.new("L", (1500, 700), 120); d = ImageDraw.Draw(im)
+    for _ in range(500):
+        x, y, s = rng.integers(0, 1500), rng.integers(0, 700), rng.integers(8, 70)
+        d.rectangle([x, y, x + s, y + s * 2 // 3], fill=int(rng.integers(20, 235)))
+    soft = im.filter(ImageFilter.GaussianBlur(7))
+    snd = ["-f", "lavfi", "-i", f"sine=300:d={secs}"] if sound else []
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "640x360", "-r", "25", "-i", "-", *snd,
+                          "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path], stdin=subprocess.PIPE)
+    for k in range(secs * 25):
+        t = k / 25; x, y = 300 + (min(t, 8) - 4) * 50 * (t > 4), 150
+        if 8 <= t < 11: x, y = x + rng.normal() * 14, y + rng.normal() * 14
+        p.stdin.write((soft if t >= 11 else im).crop((int(x), int(y), int(x) + 640, int(y) + 360)).tobytes())
+    p.stdin.close(); assert p.wait() == 0
+    return path
+
+
+def test_picture_scores_and_sliders():
+    from amg import footage, picture as pc
+    f = _clip(os.path.join(tempfile.mkdtemp(), "b.mp4"), sound=False)
+    m = pc.measure(f, footage.probe(f)); r = pc.rate(m)
+    mean = lambda a, b: r["score"][a * 10:b * 10].mean()
+    assert min(mean(0, 4), mean(5, 8)) > .7 and max(mean(8, 11), mean(11, 14)) < .45
+    assert r["faults"]["Shaky"][85:105].mean() > .8 and r["faults"]["Soft focus"][115:135].mean() > .8
+    assert pc.camera(r, 5, 35) == "Static" and pc.camera(r, 45, 75) == "Pan right"
+    ps = pc.select(m, {"length": 3, "per_clip": 5})
+    assert ps and all(p["end"] <= 8.4 for p in ps) and all(a["end"] < b["start"] for a, b in zip(ps, ps[1:]))
+    assert len(pc.select(m, {"length": 3, "per_clip": 1})) == 1 and pc.select(m, {"strict": 95}) == []
+    assert {p["camera"] for p in pc.select(m, {"length": 2, "per_clip": 5, "camera": "moving"})} == {"Pan right"}
+    loose = pc.select(m, {"length": 2, "per_clip": 9, "focus": 0, "steady": 0, "strict": 20})
+    assert max(p["end"] for p in loose) > 9                       # faults the user doesn't mind stop counting
+    assert all(2 <= p["start"] and p["end"] <= 5 for p in pc.select(m, {"length": 2}, ranges=[[2, 5]]))
+
+
+class SelItem(FakeMPItem):
+    def GetUniqueId(self): return "u" + self.p
+    def GetClipProperty(self, k): return {"File Path": self.p, "FPS": "25"}.get(k, "")
+
+
+def _selects_project(monkey):
+    """Fake Resolve that can make timelines, with two speech clips and one B-roll clip in the open bin."""
+    from amg import projects, resolve_bridge as rb, transcribe
+    d = tempfile.mkdtemp(); files = [_clip(os.path.join(d, n), secs, snd) for n, secs, snd in (("C10.mp4", 60, True), ("C2.mp4", 20, True), ("B1.mp4", 14, False))]
+    rb._resolve = r = FakeResolve(); p, mp = r.p, r.p.mp
+    mp.root.clips = [SelItem(f) for f in files]
+    class NewTL(FakeTL):
+        def __init__(self, n): super().__init__(); self.name, self.tracks, self.sets, self.marks = n, {"video": [[]], "audio": [[]], "subtitle": []}, {}, []
+        def SetSetting(self, k, v): self.sets[k] = v; return True
+        def AddMarker(self, *a): self.marks.append(a); return True
+    mp.CreateEmptyTimeline = lambda n: (p.tls.append(NewTL(n)), p.tls[-1])[1]
+    mp.DeleteTimelines = lambda ts: [p.tls.remove(t) for t in ts]
+    def append(infos):
+        mp.infos = getattr(mp, "infos", []) + infos; row = p.tl.tracks["video"][0]
+        for i in infos:
+            if not isinstance(i, dict): i = {"mediaPoolItem": i, "startFrame": 0, "endFrame": 249}     # a whole clip
+            a = row[-1].e if row else 86400
+            row.append(FakeItem("x", a, a + i["endFrame"] - i["startFrame"] + 1, i["mediaPoolItem"]))
+        return row[-len(infos):]
+    mp.AppendToTimeline = append
+    calls = []
+    def words(path, *a, **k):
+        calls.append(path); assert k["verbatim"]
+        return _said(*{"C2.mp4": RAW_B, "C10.mp4": RAW_A}[os.path.basename(path)])
+    monkey(transcribe, "words", words)
+    projects.create(tempfile.mkdtemp(), "Back pain")
+    return p, mp, calls
+
+
+def _run_selects(s):
+    for _ in range(600):
+        if not s.busy(): break
+        time.sleep(.05)
+    assert not s.JOB["error"], s.JOB["error"]
+
+
+def test_selects_from_bin_to_new_timeline():
+    from amg import engines, selects as s, transcribe, panel_server as ps
+    saved = []
+    def monkey(o, k, v): saved.append((o, k, getattr(o, k))); setattr(o, k, v)
+    try:
+        p, mp, calls = _selects_project(monkey); old = p.tl; before = len(old.tracks["video"][0])
+        assert s.start("bin"); _run_selects(s); st = s.state()
+        assert [(c["name"], c["kind"]) for c in st["clips"]] == [("B1.mp4", "broll"), ("C2.mp4", "speech"), ("C10.mp4", "speech")]
+        assert st["broll"][0]["picks"] and st["broll"][0]["curve"] and len(st["lines"]) == 12 and st["seconds"]["speech"] > 10
+        n = len(calls); s.start("bin"); _run_selects(s); assert len(calls) == n          # measured once
+        # the user's own choices
+        ln = next(x for x in s.load()["lines"] if len(x["takes"]) == 3); other = next(t["id"] for t in ln["takes"] if t["id"] != ln["pick"])
+        s.set_line(ln["id"], pick=other); s.set_line(st["lines"][1]["id"], on=False)
+        pk = st["broll"][0]["picks"][0]; s.set_piece(st["broll"][0]["clip"], pk["start"], pk["end"], False)
+        s.set_options({"length": pk["end"] - pk["start"] - .4}); assert not s.state()["broll"][0]["picks"][0]["on"]
+        s.set_piece(st["broll"][0]["clip"], pk["start"], pk["end"], True)
+        # Claude chooses by meaning: text goes out, unknown ids are ignored
+        ids = [x["id"] for x in s.load()["lines"]]; asked = []
+        def ask(q, settings, stop=None):
+            asked.append(q); L = s.load()["lines"]
+            return "Sure:\n" + json.dumps({"cut": [{"line": ids[4], "take": 9999, "why": "Strong hook"}, {"line": 777, "take": 1}, {"line": ids[0], "take": L[0]["takes"][0]["id"], "why": "Topic"}],
+                                           "dropped": [{"line": ids[2], "why": "Repeats the hook"}], "summary": "Back pain."})
+        monkey(engines, "ask", ask)
+        s.set_options({"brief": "hook first", "seconds": 30}); s.choose_by_meaning({}); _run_selects(s); d = s.load()
+        assert "hook first" in asked[0] and "30 seconds" in asked[0] and "/" not in asked[0].split("<transcript>")[1].split("</transcript>")[0]
+        on = [x for x in d["lines"] if x["on"]]
+        assert [x["id"] for x in on] == [ids[4], ids[0]] and on[1]["pick"] == on[1]["takes"][0]["id"] and d["ai"]["summary"] == "Back pain."
+        assert len(d["lines"]) == 12 and next(x for x in d["lines"] if x["id"] == ids[2])["why"] == "Repeats the hook"
+        monkey(engines, "ask", lambda *a: "no json"); s.choose_by_meaning({})
+        while s.busy(): time.sleep(.02)
+        assert "could not be read" in s.JOB["error"] and s.load()["lines"] == d["lines"]
+        s.JOB["error"] = None
+        # new timelines, the open one untouched
+        r = s.build("speech"); tl = p.tls[-1]
+        assert r["timeline"] == "TL_A_ROLL_SELECTS" and r["clips"] == 2 and p.tl is tl and tl.sets["useCustomSettings"] == "1"
+        t = next(t for t in on[0]["takes"] if t["id"] == on[0]["pick"]); i = mp.infos[0]
+        assert abs(i["startFrame"] / 25 - t["start"]) < .05 and abs((i["endFrame"] + 1) / 25 - t["end"]) < .05
+        assert s.build("speech")["timeline"] == "TL_A_ROLL_SELECTS_2" and s.build("broll")["timeline"] == "TL_B_ROLL_SELECTS"
+        assert len(old.tracks["video"][0]) == before
+        s.choose_locally(); assert sum(x["on"] for x in s.load()["lines"]) == 12 and s.load()["ai"] is None
+        good = mp.AppendToTimeline; mp.AppendToTimeline = lambda infos: []; have = len(p.tls); p.tl = old   # a refusal leaves nothing behind
+        try: s.build("speech"); assert False
+        except Exception as e: assert "did not accept" in str(e)
+        assert len(p.tls) == have and p.tl is old; mp.AppendToTimeline = good
+        # his project structure: results go to 03_SELECTS, raw footage is found in the bins inside
+        def add(parent, n): f = FakeFolder(n); parent.subs.append(f); return f
+        sel = add(mp.root, "03_SELECTS"); a, b = add(sel, "A_ROLL_SELECTS"), add(sel, "B_ROLL_SELECTS"); vid = add(mp.root, "01_VIDEO")
+        add(vid, "A_ROLL").clips = mp.root.clips[:2]; br = add(vid, "B_ROLL"); day = add(br, "day 2"); day.clips = mp.root.clips[2:]
+        a.clips = [SelItem("/old/select.mp4")]; add(add(mp.root, "04_GRAPHICS"), "TITLES").clips = [SelItem("/g/t.mov")]; mp.root.clips = []
+        got = s.collect("bin"); assert [(c["name"], c["broll"]) for c in got] == [("B1.mp4", True), ("C2.mp4", False), ("C10.mp4", False)]
+        mk = mp.CreateEmptyTimeline; where = []; mp.CreateEmptyTimeline = lambda n: (where.append(mp.GetCurrentFolder().GetName()), mk(n))[1]
+        assert s.build("speech")["bin"] == "A_ROLL_SELECTS" and s.build("broll")["bin"] == "B_ROLL_SELECTS"
+        assert where == ["A_ROLL_SELECTS", "B_ROLL_SELECTS"] and mp.GetCurrentFolder() is mp.root
+        # first step: the footage laid out as it is, by source or as one long timeline
+        add(mp.root, "06_TIMELINES"); assert s.plan("project")["groups"] == [{"name": "A_ROLL", "clips": 2}, {"name": "B_ROLL", "clips": 1}]
+        s.start("project", layout="each"); _run_selects(s); st = s.state()
+        assert [(r["name"], r["clips"]) for r in st["raw"]] == [("TL_A_ROLL_RAW", 2), ("TL_B_ROLL_RAW", 1)] and where[-2:] == ["06_TIMELINES"] * 2
+        assert p.tl.GetName() == "TL_A_ROLL_RAW" and [c["group"] for c in st["clips"]] == ["B_ROLL", "A_ROLL", "A_ROLL"]
+        s.start("project", layout="one", groups=["B_ROLL"]); _run_selects(s); assert s.state()["raw"] == [{"name": "TL_RAW", "clips": 1}] and len(s.state()["clips"]) == 1
+        s.start("project"); _run_selects(s); assert len(p.tls[-1].tracks["video"][0]) == 1 and s.state()["raw"]     # no new timelines unless asked
+        assert s.build("speech", "each")["timelines"] == ["TL_A_ROLL_SELECTS_4"]
+        r = s.build("all"); assert r["timelines"] == ["TL_A_ROLL_SELECTS_5", "TL_B_ROLL_SELECTS_3"] and p.tl.GetName() == r["timeline"]
+        p.tl.name = "08-01-2027-Patella tendon rehab_A_ROLL_SELECTS_2"; assert s._name(p, "fx3", "RAW") == "08-01-2027-Patella tendon rehab_FX3_RAW"
+        p.tl.name = "Timeline 1"; assert s._name(p, "RAW") == "Back pain_RAW"; p.tl.name = "TL_X"
+        monkey(engines, "ask", lambda q, *a: '{"set": {"camera": "static", "steady": 90, "mode": "speech"}, "cannot": "close-ups"}')
+        s.tune("only steady close-ups", {}); _run_selects(s); o = s.load()["options"]
+        assert (o["camera"], o["steady"], o["mode"]) == ("static", 90, "auto") and "close-ups" in s.JOB["note"]
+        one = [{"name": n, "group": "x"} for n in ("C1.mp4", "DJI_2.mp4")]; s._group(one); assert [c["group"] for c in one] == ["C", "DJI"]
+        c = next(c for c in s.load()["clips"] if c["kind"] == "speech")
+        assert open(s.thumb(c["id"], 1), "rb").read(2) == b"\xff\xd8" and os.path.getsize(s.preview(c["id"], 1, 3)) > 1000
+        try: s.thumb(99, 1); assert False
+        except ValueError: pass
+    finally:
+        for o, k, v in reversed(saved): setattr(o, k, v)
+
+
+def test_selects_sources_and_server():
+    import threading, urllib.request
+    from amg import selects as s, panel_server as ps, resolve_bridge as rb
+    saved = []
+    def monkey(o, k, v): saved.append((o, k, getattr(o, k))); setattr(o, k, v)
+    srv = None
+    try:
+        p, mp, _ = _selects_project(monkey); src = mp.root.clips
+        it = FakeItem("C2", 86400, 86500, src[1]); it.GetLeftOffset = lambda: 50
+        it2 = FakeItem("C2", 86500, 86550, src[1]); it2.GetLeftOffset = lambda: 150
+        p.tl.tracks["video"][0][:] = [it, it2]
+        c = s.collect("timeline"); assert len(c) == 1 and c[0]["ranges"] == [[2.0, 8.0]]
+        folder = os.path.dirname(src[0].p); open(os.path.join(folder, "._C1.mp4"), "w").close(); open(os.path.join(folder, "X.braw"), "w").close()
+        assert [x["name"] for x in s.collect("folder", folder)] == ["B1.mp4", "C2.mp4", "C10.mp4", "X.braw"]
+        mp.root.clips = []        # footage that is only on disk is imported when the timeline is made
+        srv = ps.ThreadingHTTPServer(("127.0.0.1", 0), ps.Handler); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        def call(path, body=None):
+            q = urllib.request.Request(base + path, json.dumps(body).encode() if body is not None else None)
+            try: return json.loads(urllib.request.urlopen(q).read())
+            except urllib.error.HTTPError as e: return json.loads(e.read())
+        assert call("/api/selects_plan", {"source": "folder", "folder": folder})["groups"][0]["clips"]
+        assert "error" not in call("/api/selects_find", {"source": "folder", "folder": folder, "mode": "broll"}); _run_selects(s)
+        st = call("/api/selects"); assert st["clips"][3]["issue"].startswith("Camera RAW") and len(st["broll"]) == 3 and st["lines"] == []
+        assert call("/api/selects_options", {"strict": 95})["broll"][0]["verdict"]["why"]
+        assert "Nothing is selected" in call("/api/selects_build", {"what": "broll"})["error"]
+        call("/api/selects_options", {"strict": 40}); r = call("/api/selects_build", {"what": "broll"})
+        assert r["clips"] >= 3 and mp.root.subs[-1].GetName() == os.path.basename(folder)
+        d2 = tempfile.mkdtemp(); os.makedirs(d2 + "/01_VIDEO/A_ROLL/cam"); bins = {"a_roll": "A", os.path.basename(d2).lower(): "TOP"}
+        assert s._bin_for(mp, mp.root, bins, d2 + "/01_VIDEO/A_ROLL/cam/x.mp4", d2) == "A" and s._bin_for(mp, mp.root, bins, d2 + "/y.mp4", d2) == "TOP"
+        ps.save_settings({"ai": "off"}); assert "switched off" in call("/api/selects_meaning", {})["error"]
+        assert "error" in call("/api/selects_thumb?clip=77&t=1") and "error" in call("/api/selects_line", {"id": 5})
+    finally:
+        if srv: srv.shutdown()
+        ps.save_settings({"ai": "on"})
+        for o, k, v in reversed(saved): setattr(o, k, v)

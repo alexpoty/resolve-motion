@@ -36,6 +36,7 @@
   .btn.ghost { background:none; } .btn.ghost:hover:not(:disabled) { background:var(--panel); }
   .btn.sure, .del.sure { background:var(--err); color:#141414; }
   .chips, .seg { display:flex; flex-wrap:wrap; gap:4px; } .seg { background:var(--raised); border-radius:12px; flex-wrap:nowrap; } .seg > * { flex:1; }
+  .seg > button { min-height:36px; border:0; border-radius:var(--r-pill); padding:0 13px; background:none; color:#d6d6d6; } .seg > button:hover:not(:disabled) { color:#fff; } .seg > button.on { background:var(--text); color:#141414; font-weight:600; }
   .chip { min-height:36px; background:var(--raised); border:0; border-radius:var(--r-pill); padding:0 13px; color:#d6d6d6; }
   .chip:hover { color:#fff; background:#353535; } .chip.on { background:var(--text); color:#141414; font-weight:600; }
   label.f { display:block; color:var(--dim); font-size:13px; margin:14px 0 6px; }
@@ -103,9 +104,9 @@
   #pstage .ov, .nb .ov { position:absolute; left:0; top:0; border:0; transform-origin:0 0; pointer-events:none; background:transparent; } #pstage .ov { visibility:hidden; } #pstage img.ov, .nb img.ov { width:100%; height:100%; transform:none; }
   .nb { flex:none; background:none; border:0; padding:0; text-align:center; color:var(--dim); font-size:13px; } .nb > div { position:relative; overflow:hidden; border-radius:12px; background:#222; margin-bottom:8px; } .nb:hover { color:#fff; } .nb canvas { position:absolute; inset:0; width:100%; height:100%; }
   .nb.far { opacity:.7; } .nb span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } #pstage.playing ~ .nb, #stagewrap.playing .nb { opacity:.25; }
-  #toolmain { display:none; flex:1; min-height:0; overflow:auto; padding-bottom:84px; } .center.tool #toolmain { display:block; } .center.tool #stagewrap { display:none; }
+  #toolmain { display:none; flex:1; min-height:0; overflow:auto; } #toolmain > div { height:100%; } .center.tool #toolmain { display:block; } .center.tool #stagewrap { display:none; }
   #side { width:332px; flex:none; background:var(--panel); border-radius:18px; overflow:hidden; display:flex; flex-direction:column; } #side.none { display:none; }
-  .scroll { flex:1; min-height:0; overflow:auto; padding:18px; }
+  .scroll { flex:1; min-height:0; overflow:auto; padding:20px; }
 
   /* dock */
   .dockwrap { position:absolute; left:0; right:0; bottom:0; display:flex; justify-content:center; pointer-events:none; z-index:3; }

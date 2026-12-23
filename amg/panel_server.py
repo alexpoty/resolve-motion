@@ -27,6 +27,7 @@ from . import footage
 from . import intake
 from . import projects
 from . import resolve_bridge as rb
+from . import selects
 from . import subtitle_styles as subst
 from . import titles
 
@@ -164,7 +165,7 @@ def save_thumb(video: str) -> None:
 
 def switch_project(change):
     """Run a function that changes which project is open, then load that project's client, look and chat."""
-    if SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"]:
+    if SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"] or selects.busy():
         raise projects.ProjectError("Motion is still working on the current project. Wait for it to finish or stop it.")
     p = change()
     p = projects.active()
@@ -265,8 +266,8 @@ def start_render_all():
 # answers while no project is open
 NEEDS_PROJECT = {"/api/proxy": {"proxy": None, "running": False, "error": None, "size": [1080, 1920], "fps": 30.0},
                  "/api/drafts": {"drafts": [], "render": {}, "editable": {}}, "/api/refs": {"refs": []},
-                 "/api/titles": {"project": False}, "/api/media": {"error": "no project"}, "/api/file": {"error": "no project"}}
-NO_PROJECT_POST = ("/api/titles", "/api/upload", "/api/chat", "/api/ref_", "/api/draft", "/api/proxy_render")
+                 "/api/titles": {"project": False}, "/api/selects": {"project": False}, "/api/media": {"error": "no project"}, "/api/file": {"error": "no project"}}
+NO_PROJECT_POST = ("/api/titles", "/api/selects", "/api/upload", "/api/chat", "/api/ref_", "/api/draft", "/api/proxy_render")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -402,6 +403,16 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/files":
             s = load_settings()
             return self._json({**intake.state(), "downloads": s["downloads_dir"] or "~/Downloads", "site": s["grab_site"]})
+        if u.path == "/api/selects":
+            return self._json({**selects.state(), "claude": load_settings()["ai"] != "off"})
+        if u.path in ("/api/selects_thumb", "/api/selects_clip"):
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            try:
+                if u.path.endswith("thumb"):
+                    return self._file(selects.thumb(int(q["clip"]), float(q["t"])), "image/jpeg")
+                return self._ranged(selects.preview(int(q["clip"]), float(q["start"]), float(q["end"])), "video/mp4")
+            except (KeyError, ValueError, OSError, rb.ResolveError, subprocess.SubprocessError) as e:
+                return self._json({"error": str(e)}, 404)
         if u.path == "/api/drafts":
             try:
                 items = drafts.with_state()
@@ -613,6 +624,8 @@ class Handler(BaseHTTPRequestHandler):
                                              SESSION.busy or RENDER["running"]))
         if u.path.startswith("/api/titles"):
             return self._titles(u.path[len("/api/titles"):].strip("_"), data)
+        if u.path.startswith("/api/selects_"):
+            return self._selects(u.path[len("/api/selects_"):], data)
         if u.path == "/api/drafts_look":
             look = data.get("look") if data.get("look") in ("clean", "trend", "reel") else "clean"
             save_settings({"look": look})
@@ -735,6 +748,48 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 return self._json({"error": "not found"}, 404)
             return self._json(titles.state())
+        except (KeyError, ValueError, TypeError, rb.ResolveError, OSError) as e:
+            return self._json({"error": str(e)}, 400)
+
+    def _selects(self, what, data):
+        """Selects: all local except "meaning", which asks Claude once."""
+        try:
+            if what in ("find", "meaning", "tune", "build") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
+                return self._json({"error": "Motion is still working. Wait for it to finish."}, 409)
+            if what not in ("stop", "options") and selects.busy():
+                return self._json({"error": "Selects is still working. Wait for it to finish or stop it."}, 409)
+            if what == "find":
+                selects.set_options({k: data[k] for k in ("mode", "language", "model") if k in data})
+                selects.start(data.get("source", "project"), data.get("folder", ""), data.get("layout", "none"), data.get("groups"))
+            elif what == "plan":
+                return self._json(selects.plan(data.get("source", "project"), data.get("folder", "")))
+            elif what == "stop":
+                selects.stop()
+            elif what == "options":
+                selects.set_options(data)
+            elif what == "line":
+                if "to" in data:
+                    selects.move_line(int(data["id"]), int(data["to"]))
+                else:
+                    selects.set_line(int(data["id"]), data.get("on"), data.get("take"))
+            elif what == "piece":
+                selects.set_piece(int(data["clip"]), float(data["start"]), float(data["end"]), bool(data["on"]))
+            elif what == "local":
+                selects.choose_locally()
+            elif what in ("meaning", "tune"):
+                s = load_settings()
+                if s["ai"] == "off":
+                    return self._json({"error": "Claude is switched off. The local choice keeps working."}, 409)
+                if what == "tune":
+                    selects.tune(str(data["text"]), s)
+                    return self._json({**selects.state(), "claude": True})
+                selects.set_options({k: data[k] for k in ("brief", "seconds") if k in data})
+                selects.choose_by_meaning(s)
+            elif what == "build":
+                return self._json(selects.build(data.get("what", ""), data.get("layout", "one")))
+            else:
+                return self._json({"error": "not found"}, 404)
+            return self._json({**selects.state(), "claude": load_settings()["ai"] != "off"})
         except (KeyError, ValueError, TypeError, rb.ResolveError, OSError) as e:
             return self._json({"error": str(e)}, 400)
 
