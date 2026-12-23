@@ -123,6 +123,7 @@ class FakeItem:
 
 class FakeMPItem:
     def __init__(self, p): self.p = p
+    def GetUniqueId(self): return f"mp{id(self)}"
     def GetClipProperty(self, k): return self.p
     def GetName(self): return os.path.basename(self.p)
 
@@ -153,6 +154,11 @@ class FakeMP:
     def __init__(self, tl): self.tl, self.root, self.cur = tl, FakeFolder("Master"), None
     def GetRootFolder(self): return self.root
     def AddSubFolder(self, parent, n): f = FakeFolder(n); parent.subs.append(f); return f
+    def MoveClips(self, clips, to):
+        def drop(f):
+            f.clips = [c for c in f.clips if c not in clips]
+            for x in f.subs: drop(x)
+        drop(self.root); to.clips += clips; return True
     def SetCurrentFolder(self, f): self.cur = f; return True
     def GetCurrentFolder(self): return self.cur or self.root
     def ImportMedia(self, paths):

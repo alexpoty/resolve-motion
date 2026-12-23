@@ -7,6 +7,7 @@ Rules that keep the user's work safe:
 - only what was dropped into the media folder is sorted: loose files, and folders that are not part of the
   structure. A folder of one kind (a camera card, a music pack) moves whole, a mixed one is sorted file by file
 - a file Resolve or Motion already uses is never moved (the clip would go offline)
+- clips lying loose in Resolve's Master bin go to the matching bins; their files on disk stay where they are
 - existing folders are used first; a missing one is made only when nothing fits
 - nothing is overwritten, and every sort can be undone
 State lives in files.json next to the project file (00_ADMIN/Hub or .motion). Only the panel process writes it.
@@ -527,11 +528,84 @@ def _plan(p: dict, d: dict, only: list | None = None) -> dict:
     return {"root": root, "moves": moves, "left": left, "checked": used is not None}
 
 
+def _bin_for(path: str, kind: str, root: str, d: dict, tree: list) -> list:
+    """Bin of a clip: the folder its file already has in the structure, else the one for its kind."""
+    if _key(path).startswith(_key(root) + os.sep):
+        parts = _parts(root, os.path.dirname(path))
+        if parts and _is_structure(root, parts[0]) and _plain(parts[0]) not in SKIP_FOLDERS | set(_DOCS):
+            card = next((i for i, x in enumerate(parts) if i and x.lower() in CARD), len(parts))
+            return parts[:card]
+    dest = target_for(kind, root, d, tree)
+    inside = _key(dest).startswith(_key(root) + os.sep)
+    return _parts(root, dest) if inside else KINDS[kind][1].split("/")
+
+
+def _plan_clips(p: dict, d: dict) -> dict:
+    """Clips lying loose in the Master bin and the bins they belong to. Timelines, titles and graphics made by
+    the hub are left alone. resolve = name of the Resolve project, None when it can't be checked."""
+    root = _need_media(p["folder"], d)
+    out = {"resolve": None, "clips": [], "left": []}
+    try:
+        if not _right_resolve_project(p):
+            return out
+        rp = rb.project()
+        master = rp.GetMediaPool().GetRootFolder()
+        clips = [(c, c.GetClipProperty("File Path")) for c in master.GetClipList() or []]
+        bins = {_plain(b.GetName()) for b in master.GetSubFolderList() or []}
+        out["resolve"] = rp.GetName()
+    except Exception:
+        return out
+    tree = _tree(root)
+    for c, path in clips:
+        if not isinstance(path, str) or not path or projects.RENDER_RE.match(os.path.basename(path)):
+            continue
+        name, kind = c.GetName(), kind_of(path)
+        if not kind:
+            out["left"].append({"name": name, "path": path, "why": "unknown type"})
+            continue
+        parts = _bin_for(path, kind, root, d, tree)
+        if _plain(parts[0]) not in bins:
+            out["left"].append({"name": name, "path": path, "why": f"no bin {parts[0]} in Resolve, press Create structure"})
+            continue
+        out["clips"].append({"id": rb.uid(c), "name": name, "bin": parts, "folder": "/".join(parts), "clip": c})
+    return out
+
+
+def _sort_clips(pl: dict, batch: dict) -> list:
+    """Move planned clips to their bins and note them for Undo. Returns what went wrong."""
+    groups, errors = {}, []
+    for m in pl["clips"]:
+        groups.setdefault(tuple(m["bin"]), []).append(m)
+    for parts, ms in groups.items():
+        try:
+            folder = rb.mirror_bin(list(parts), _plain)
+            there = {rb.uid(c) for c in rb.move_clips([m["clip"] for m in ms], folder)}
+        except Exception as e:
+            errors.append(f"{'/'.join(parts)}: {e}")
+            continue
+        batch["clips"] += [{"id": m["id"], "bin": rb.uid(folder)} for m in ms if m["id"] in there]
+        errors += [f"{m['name']}: Resolve did not move it" for m in ms if m["id"] not in there]
+    return errors
+
+
+def _unsort_clips(batch: dict) -> int:
+    """Back to the Master bin; a clip the user has moved elsewhere since then stays there."""
+    master, n = rb.project().GetMediaPool().GetRootFolder(), 0
+    for b in {c["bin"] for c in batch.get("clips", [])}:
+        folder, ids = rb._find_bin(master, b), {c["id"] for c in batch["clips"] if c["bin"] == b}
+        clips = [c for c in (folder.GetClipList() or [] if folder else []) if rb.uid(c) in ids]
+        n += len(rb.move_clips(clips, master)) if clips else 0
+    return n
+
+
 def plan() -> dict:
     """What a sort would do. Moves nothing."""
     p = _open_project()
     with LOCK:
-        return _plan(p, _load(p["folder"]))
+        d = _load(p["folder"])
+        pool = _plan_clips(p, d)
+        return {**_plan(p, d), "resolve": pool["resolve"], "clips": [{k: v for k, v in m.items() if k != "clip"} for m in pool["clips"]],
+                "clips_left": pool["left"]}
 
 
 def _mkdirs(path: str) -> list:
@@ -566,8 +640,8 @@ def _move(src: str, folder: str) -> str:
     return dst
 
 
-def _sort(p: dict, d: dict, pl: dict) -> dict:
-    batch = {"at": time.strftime("%Y-%m-%d %H:%M"), "moves": [], "made": []}
+def _sort(p: dict, d: dict, pl: dict, pool: dict | None = None) -> dict:
+    batch = {"at": time.strftime("%Y-%m-%d %H:%M"), "moves": [], "made": [], "clips": []}
     errors = []
     d["batches"] = d["batches"][-19:] + [batch]
     for m in pl["moves"]:
@@ -590,10 +664,12 @@ def _sort(p: dict, d: dict, pl: dict) -> dict:
         x = os.path.dirname(m["path"])
         while x.startswith(pl["root"] + os.sep) and _drop_empty(x):
             x = os.path.dirname(x)
-    if not batch["moves"]:
+    if pool:
+        errors += _sort_clips(pool, batch)
+    if not batch["moves"] and not batch["clips"]:
         d["batches"].pop()
     _save(p["folder"], d)
-    return {"moved": len(batch["moves"]), "errors": errors, "left": pl["left"]}
+    return {"moved": len(batch["moves"]), "clips": len(batch["clips"]), "errors": errors, "left": pl["left"]}
 
 
 def _drop_empty(folder: str) -> bool:
@@ -606,14 +682,18 @@ def _drop_empty(folder: str) -> bool:
         return False
 
 
-def sort_now(confirm: bool = False) -> dict:
+def sort_now(confirm: bool = False, resolve: str | None = None) -> dict:
+    """resolve: the Resolve project the user saw in the plan; clips of any other one are not touched."""
     p = _open_project()
     with LOCK:
         d = _load(p["folder"])
         pl = _plan(p, d)
         if not pl["checked"] and not confirm:
             return {**pl, "need_confirm": True}
-        return _sort(p, d, pl)
+        pool = _plan_clips(p, d)
+        if resolve and pool["resolve"] != resolve:
+            raise IntakeError(f"The Resolve project “{resolve}” is no longer open. Press Sort files again.")
+        return _sort(p, d, pl, pool)
 
 
 def undo() -> dict:
@@ -647,6 +727,8 @@ def undo() -> dict:
             top = os.path.relpath(m["from"], _need_media(p["folder"], d)).split(os.sep)[0]
             d["keep"] = [*{*d["keep"], top}]  # autosort won't take it again
             d["queue"] = [q for q in d["queue"] if q["path"] != m["to"] and not q["path"].startswith(m["to"] + os.sep)]
+        clips = _unsort_clips(b)
+        b["clips"] = []
         for f in sorted(b["made"], key=len, reverse=True):
             _drop_empty(f)
         if rest:
@@ -654,7 +736,7 @@ def undo() -> dict:
         else:
             d["batches"].pop()
         _save(p["folder"], d)
-        return {"back": back, "in_use": stay, "failed": [os.path.basename(m["to"]) for m in rest]}
+        return {"back": back, "clips": clips, "in_use": stay, "failed": [os.path.basename(m["to"]) for m in rest]}
 
 
 def set_auto(on: bool) -> None:
@@ -968,7 +1050,7 @@ def state() -> dict:
             "loose": loose, "auto": d["auto"], "auto_note": AUTO_NOTE["text"], "to_resolve": d["to_resolve"],
             "folders": [{"kind": k, "label": v[0], "folder": os.path.relpath(target_for(k, root, d, tree), root),
                          "own": k in d["folders"]} for k, v in KINDS.items()] if ok else [],
-            "undo": len(d["batches"][-1]["moves"]) if d["batches"] else 0,
+            "undo": len(d["batches"][-1]["moves"]) + len(d["batches"][-1].get("clips", [])) if d["batches"] else 0,
             "waiting": sum(not q.get("error") for q in d["queue"]),
             "failed": [{"name": os.path.basename(q["path"]), "why": q["error"]} for q in d["queue"] if q.get("error")],
             "caught": d["caught"][::-1][:20], "grab": grab}
@@ -984,7 +1066,7 @@ def handle(what: str, data: dict, settings: dict, save_settings, busy: bool) -> 
         if what == "plan":
             out = plan()
         elif what == "sort":
-            out = sort_now(bool(data.get("confirm")))
+            out = sort_now(bool(data.get("confirm")), data.get("resolve"))
         elif what == "undo":
             out = undo()
         elif what == "bins":

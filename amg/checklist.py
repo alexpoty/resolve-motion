@@ -20,7 +20,7 @@ STEPS = [
     ("format", "Start", "Resolution and frame rate", "Set them before the first timeline: the frame rate is locked after that"),
     ("color", "Start", "Color management", "Project Settings > Color Management: check color science and timeline space"),
     ("cache", "Start", "Resolve cache is in the project folder", "Otherwise cache files pile up in Movies"),
-    ("dropped", "Footage", "Source files are dropped in", "Into the project folder, in folders or in any order"),
+    ("dropped", "Footage", "Source files are dropped in", "Into the project folder or into Resolve, in any order"),
     ("sorted", "Footage", "Source files are sorted", "Press Sort files"),
     ("imported", "Footage", "Source files are in Resolve", "They are added to the matching bins after sorting"),
     ("backup", "Footage", "Source files have a second copy", "On another disk or in the cloud"),

@@ -245,3 +245,25 @@ def test_background_import_waits_for_selects():
         done.set(); selects.JOB["running"] = False; time.sleep(0.05)
         intake.time = time
         intake.grab_tick, intake.auto_tick, intake.import_tick = saved[:3]
+
+
+def test_clips_in_master_go_to_the_bins():
+    root, mp = setup()
+    away = tempfile.mkdtemp()
+    paths = [put(away, "C0001.MP4"), put(away, "B-roll gym.mov"), sound(f"{away}/song.wav", 60), put(root, "01_VIDEO", "A_ROLL", "C2.MP4"),
+             put(root, "01_VIDEO", "A7", "PRIVATE", "M4ROOT", "CLIP", "C9.MP4"), put(root, "loose.mov"), put(away, "x.zzz"), put(away, "Caption_1234567890123.mov"), ""]
+    rb.import_media(paths, mp.root)
+    rb.project().tl = mp.tl = None  # an empty project has no timeline yet
+    disk = files(root); pl = it.plan()
+    assert len(pl["clips"]) == 6 and [x["name"] for x in pl["clips_left"]] == ["x.zzz"] and len(mp.root.clips) == 9
+    try: it.sort_now(resolve="Client"); assert False
+    except it.IntakeError: pass
+    r = it.sort_now(resolve=pl["resolve"]); b = bins(mp)
+    assert r["clips"] == 6 and not r["moved"] and not r["errors"] and files(root) == disk
+    assert b["01_VIDEO"] == ["C0001.MP4", "loose.mov"] and b["01_VIDEO/B_ROLL"] == ["B-roll gym.mov"] and b["02_AUDIO/MUSIC"] == ["song.wav"]
+    assert b["01_VIDEO/A_ROLL"] == ["C2.MP4"] and b["01_VIDEO/A7"] == ["C9.MP4"] and len(mp.root.clips) == 3
+    assert it.state()["undo"] == 6
+    v = next(x for x in mp.root.subs if x.n == "01_VIDEO"); mp.MoveClips([v.clips[0]], next(x for x in mp.root.subs if x.n == "05_VFX"))
+    assert it.undo()["clips"] == 5 and bins(mp)["05_VFX"] == ["C0001.MP4"] and not it.state()["undo"]
+    mp.root.subs = []; pl = it.plan()  # no structure in Resolve yet: nothing moves
+    assert not pl["clips"] and "Create structure" in " ".join(x["why"] for x in pl["clips_left"])
