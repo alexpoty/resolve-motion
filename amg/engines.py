@@ -50,6 +50,9 @@ Workflow:
    one preview_frame. Leave y unset in the simple tools: auto-layout handles it. Files go to project_folder().
    TRANSITIONS: only where the user asks (in chat, or with timeline_markers). eg_cut builds them from the footage;
    choose the style from the two shots and the meaning of the cut, say why, and do not repeat one style everywhere.
+   EFFECTS: motion blur is built in. Add effects yourself where a moment earns one (eg_effect on the footage, add_effects on
+   a graphic): 2-4 per minute at most, on the strongest words and landings, chosen by meaning; calm topics get almost
+   none. Read craft_guide("effects") first. When the user asks for more or fewer effects, follow that.
 3. Preview mode (usually on): eg_* tools return a "draft" with a preview image instead of
    rendering. Look at 1-2 previews, fix obvious layout problems with update_draft, then tell the
    user the drafts are ready to review in the panel (Drafts) and that "Render all" puts them on the

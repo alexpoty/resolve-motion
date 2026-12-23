@@ -36,7 +36,6 @@ from . import titles
 PORT = 47821
 UI_DIR = os.path.join(os.path.dirname(__file__), "panel")
 SETTINGS_FILE = os.path.join(rb.WORK_DIR, "panel_settings.json")
-REFS_DIR = os.path.join(rb.WORK_DIR, "refs")
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VID_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 
@@ -432,7 +431,7 @@ class Handler(BaseHTTPRequestHandler):
                 items = drafts.with_state()
             except Exception as e:
                 items = []
-            return self._json({"drafts": items, "render": RENDER, "editable": drafts.EDITABLE, "why": drafts.why(items)})
+            return self._json({"drafts": items, "render": RENDER, "editable": drafts.EDITABLE, "why": drafts.why(items), "blur": 1})
         if u.path == "/api/refs":
             try:
                 return self._json({"refs": refs_lib.list_refs()})
@@ -875,8 +874,7 @@ class Handler(BaseHTTPRequestHandler):
         ext = os.path.splitext(name)[1].lower()
         if ext not in IMG_EXT | VID_EXT:
             return self._json({"error": "Please drop an image or a video"}, 400)
-        os.makedirs(REFS_DIR, exist_ok=True)
-        tmp = os.path.join(REFS_DIR, f"incoming_{int(time.time() * 1000)}_{name}")
+        tmp = os.path.join(rb.project_paths()["references"], f"incoming_{int(time.time() * 1000)}_{name}")
         with open(tmp, "wb") as fh:
             fh.write(self._body())
         try:

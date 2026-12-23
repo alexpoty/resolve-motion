@@ -151,9 +151,11 @@ class FakeTL:
     def AddTrack(self, k): self.tracks[k].append([]); return True
 
 class FakeMP:
+    exclusive = False
     def __init__(self, tl): self.tl, self.root, self.cur = tl, FakeFolder("Master"), None
     def GetRootFolder(self): return self.root
     def AddSubFolder(self, parent, n): f = FakeFolder(n); parent.subs.append(f); return f
+    def DeleteFolders(self, fs): self.root.subs = [x for x in self.root.subs if x not in fs]; return True
     def MoveClips(self, clips, to):
         def drop(f):
             f.clips = [c for c in f.clips if c not in clips]
@@ -166,7 +168,7 @@ class FakeMP:
     def AppendToTimeline(self, infos):
         out = []
         for i in infos:
-            it = FakeItem(i["mediaPoolItem"].GetName(), i["recordFrame"], i["recordFrame"] + i["endFrame"] - i["startFrame"] + 1,
+            it = FakeItem(i["mediaPoolItem"].GetName(), i["recordFrame"], i["recordFrame"] + i["endFrame"] - i["startFrame"] + (0 if self.exclusive else 1),
                           i["mediaPoolItem"])
             self.tl.tracks["video"][i["trackIndex"] - 1].append(it); out.append(it)
         return out
@@ -1352,3 +1354,67 @@ def test_selects_sources_and_server():
         if srv: srv.shutdown()
         ps.save_settings({"ai": "on"})
         for o, k, v in reversed(saved): setattr(o, k, v)
+
+
+def test_clip_length_is_right_in_both_ways_of_counting():
+    from amg import projects, resolve_bridge as rb
+    rb._resolve = FakeResolve(); _, restore = _fakes(); mp = rb.project().GetMediaPool()
+    try:
+        projects.create(tempfile.mkdtemp())
+        for mp.exclusive in (False, True, True):
+            it = rb.place_clip(FakeMPItem("/a.mov"), 2, 1.0, 1)
+            assert it.GetEnd() - it.GetStart() == 25 and rb.timeline().tracks["video"][0].count(it) == 1
+        assert len(rb.timeline().tracks["video"][0]) == 4  # the short try is gone
+    finally:
+        rb._end_extra[0] = 0; restore()
+
+
+def test_effects_are_checked_and_go_to_the_right_place():
+    from amg import brand, drafts, effects, hyperframes_render as hfr, projects, resolve_bridge as rb, server as srv
+    _, restore = _fakes(); keep = rb.render_timeline_proxy; rb, tl, made, rb.render_timeline_proxy = _footage_project()
+    from amg import footage; footage.analyze()
+    try:
+        bad = lambda r, word: "error" in r and word in r["error"]
+        assert bad(srv.eg_effect(1, [{"kind": "sparkle"}]), "There are") and bad(srv.eg_effect(1, [{"kind": "grain"}]), "end_sec")
+        assert bad(srv.eg_effect(1, [{"kind": "shine"}]), "add_effects") and bad(srv.eg_effect(1, [{"kind": "rgb", "color": "red"}]), "RRGGBB")
+        r = srv.eg_effect(1.0, [{"kind": "punch", "strength": 9}, {"kind": "rgb", "at": .1}]); d = drafts.get(r["draft"])
+        assert d["template"] == "Shot" and d["props"]["fx"][0] == {"kind": "push", "strength": 2.0} and srv.covers_frame(d), d
+        assert bad(srv.eg_effect(1.2, [{"kind": "shake"}]), "already")
+        kit = brand.load(rb.WORK_DIR)
+        page = drafts.live_dir(d, kit); html = open(os.path.join(page, "index.html")).read()
+        assert len(os.listdir(os.path.join(page, "a"))) == round((d["t1"] - d["t0"]) * 25) and "data-motion-blur" not in html and "fx.js" in html
+        g = srv.eg_effect(1.0, [{"kind": "dust"}], end_sec=3.0); g = drafts.get(g["draft"])
+        assert g["template"] == "Scene" and g["props"]["effect"] and not srv.covers_frame(g)
+        c = srv.eg_caption("hi there", 3, 5)["draft"]
+        assert bad(srv.add_effects(c, [{"kind": "trail"}]), "footage") and bad(srv.add_effects(c, [{"kind": "shake", "at": 9}]), "after the end")
+        out = srv.add_effects(c, [{"kind": "shake", "at": .5}], motion_blur=2); assert out["effects"] and out["motion_blur"] == 2, out
+        work = tempfile.mkdtemp(); hfr.build_project("Caption", drafts.get(c)["props"], kit, 1080, 1920, 2, work)
+        html = open(os.path.join(work, "index.html")).read()
+        assert 'data-motion-blur="on" data-motion-blur-shutter="540"' in html and '<script src="fx.js">' in html
+        assert srv.add_effects(c, [])["effects"] == []
+        assert set(effects.KINDS) - effects.FOOTAGE_ONLY <= set(__import__("re").findall(r"^    (\w+)\(e, k\)", open(os.path.join(hfr.HF_DIR, "fx.js")).read(), 8))
+    finally:
+        rb.render_timeline_proxy = keep; restore()
+
+
+def test_camera_flow_measures_a_pan():
+    from amg import effects
+    from PIL import Image
+    rng = np.random.default_rng(1); big = np.asarray(Image.fromarray(rng.integers(0, 255, (40, 60), np.uint8)).resize((900, 480), Image.BICUBIC))
+    d = tempfile.mkdtemp(); fs = []
+    for i in range(4):
+        fs.append(os.path.join(d, f"{i}.png")); Image.fromarray(big[:, 100 + 16 * i:100 + 16 * i + 320]).save(fs[-1])
+    flow = effects.camera_flow(fs)
+    assert len(flow) == 4 and all(abs(x + .05) < .006 and abs(y) < .006 for x, y in flow), flow
+
+
+def test_working_files_stay_in_the_project():
+    from amg import projects, resolve_bridge as rb
+    rb._resolve = FakeResolve(); _, restore = _fakes()
+    try:
+        d = tempfile.mkdtemp(); os.makedirs(os.path.join(d, "00_ADMIN")); projects.create(d); rb._holder_cache.clear()
+        p = rb.holder_item().p
+        assert p.startswith(os.path.join(d, "00_ADMIN", "Hub") + os.sep) and rb._is_ours(type("I", (), {"GetMediaPoolItem": lambda s: FakeMPItem(p)})())
+        assert rb.cache_dir("settings").startswith(d) and sorted(x for x in os.listdir(d) if x[0] == ".") == []
+    finally:
+        restore()

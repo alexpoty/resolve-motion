@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 
@@ -137,7 +138,10 @@ def stage_asset(path: str) -> str:
     dst = os.path.join(REMOTION_DIR, "public", rel)
     if not os.path.exists(dst):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copy(path, dst)
+        for old in os.scandir(os.path.dirname(dst)):  # copies are made again when needed (srcPath), so none stay for long
+            if old.is_file() and time.time() - old.stat().st_mtime > 2 * 86400:
+                os.unlink(old.path)
+        shutil.copyfile(path, dst)
     return rel
 
 

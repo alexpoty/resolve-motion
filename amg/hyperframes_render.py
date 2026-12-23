@@ -19,8 +19,8 @@ HF_DIR = os.environ.get("AMG_HYPERFRAMES_DIR") or (
     _DEV if os.path.isfile(os.path.join(_DEV, "templates.js"))
     else os.path.expanduser("~/Movies/ResolveMotion/hyperframes"))
 TEMPLATES = ["Caption", "Headline", "Stack", "Kinetic", "List", "ImageCard", "Subtitles", "TitleCard", "Transition",
-             "Scene", "Cut", "Styled"]
-SCRIPTS = {"Scene": "scene.js", "Cut": "cut.js", "Styled": "subs.js"}  # built on motion.js; the rest live in templates.js
+             "Scene", "Cut", "Styled", "Shot"]
+SCRIPTS = {"Scene": "scene.js", "Cut": "cut.js", "Styled": "subs.js", "Shot": "shot.js"}  # built on motion.js; the rest live in templates.js
 LOOKS = {
     # calm editorial look: one clean sans
     "clean": {"sans": {"family": "Inter", "style": "SemiBold"}, "display": {"family": "Inter", "style": "ExtraBold"}},
@@ -115,6 +115,16 @@ def _local_files(props: dict, dest: str) -> dict:
     return out
 
 
+def _shutter(template: str, props: dict) -> str:
+    """Attributes that make the renderer blur whatever moves fast along its real path, like a camera shutter.
+    props.blur: 0 = off, 1 = film look (default), 2 = strong. Cut and Shot draw their own, from real frames."""
+    blur = props.get("blur")
+    blur = 1.0 if blur is None else max(0.0, min(2.0, float(blur)))
+    if template in ("Cut", "Shot") or props.get("lite") or not blur:
+        return ""
+    return f' data-motion-blur="on" data-motion-blur-shutter="{round(270 * blur)}"'
+
+
 def build_project(template: str, props: dict, kit: dict, width: int, height: int,
                   duration_sec: float, dest: str) -> str:
     if template not in TEMPLATES:
@@ -131,7 +141,7 @@ def build_project(template: str, props: dict, kit: dict, width: int, height: int
     libs = []
     if template in SCRIPTS:
         script = SCRIPTS[template]
-        files = ["motion.js", script, "base.css"]
+        files = ["motion.js", "fx.js", script, "base.css"]
         for plug in ("CustomEase", "DrawSVGPlugin", "MorphSVGPlugin"):
             f = os.path.join(HF_DIR, f"{plug}.min.js")
             if os.path.exists(f) and (plug == "CustomEase" or plug in str(props.get("js") or "")):
@@ -140,11 +150,14 @@ def build_project(template: str, props: dict, kit: dict, width: int, height: int
         if props.get("three"):
             files.append("three.bundle.js")
             libs.append("three.bundle.js")
-        libs.append("motion.js")
+        libs += ["fx.js", "motion.js"]
         props = {**props, **_local_files(props, dest)}
     else:
         script = "templates.js"
         files = [script, "base.css"]
+        if props.get("fx"):
+            files.append("fx.js")
+            libs.append("fx.js")
     for f in files:
         shutil.copyfile(os.path.join(HF_DIR, f), os.path.join(dest, f))
     gs = os.path.join(HF_DIR, "gsap.min.js")
@@ -167,7 +180,7 @@ def build_project(template: str, props: dict, kit: dict, width: int, height: int
 <style>{fonts}
 html,body{{width:{width}px;height:{height}px}}</style>
 </head><body>
-<div id="root" data-composition-id="main" data-start="0" data-duration="{dur}" data-width="{width}" data-height="{height}">
+<div id="root" data-composition-id="main" data-start="0" data-duration="{dur}" data-width="{width}" data-height="{height}"{_shutter(template, props)}>
   <div id="stage" class="clip" data-start="0" data-duration="{dur}" data-track-index="0"></div>
 </div>
 <script>window.P = {_js(P)}; window.K = {_js(kit)};
@@ -189,8 +202,12 @@ def render_clip(template: str, props: dict, kit: dict, width: int, height: int, 
             env.setdefault("HYPERFRAMES_BROWSER_PATH", os.environ["AMG_BROWSER_EXECUTABLE"])
         fps_arg = "30000/1001" if abs(fps - 29.97) < 0.01 else "24000/1001" if abs(fps - 23.976) < 0.01 \
             else "60000/1001" if abs(fps - 59.94) < 0.01 else str(int(round(fps)))
-        r = subprocess.run([_bin(), "render", work, "--format", "mov", "--fps", fps_arg, "-o", out_path, "--quiet"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
+        cmd = [_bin(), "render", work, "--format", "mov", "--fps", fps_arg, "-o", out_path, "--quiet"]
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
+        if (r.returncode != 0 or not os.path.exists(out_path)) and _shutter(template, props):
+            # a graphic without motion blur is better than none
+            r = subprocess.run([*cmd, "--page-motion-blur", "off"], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=timeout, env=env)
         if r.returncode != 0 or not os.path.exists(out_path):
             raise RenderError((r.stderr or r.stdout)[-1500:])
         return out_path

@@ -3,6 +3,7 @@ import os, sys, tempfile, time, wave, zipfile
 import pytest
 sys.path.insert(0, os.path.dirname(__file__))
 from test_all import FakeResolve, FakeItem
+from amg import speech
 from amg import intake as it, projects, resolve_bridge as rb
 
 
@@ -24,12 +25,20 @@ def files(root):
 
 def setup():
     rb._resolve = FakeResolve(); it._next_import[0] = 0; it._sizes.clear(); it.grab_stop()
+    speech._unknown.clear(); speech.hear = lambda p: "a_roll" if "talk" in p else "b_roll"
     root = os.path.realpath(tempfile.mkdtemp())
     for t, subs in it.TEMPLATE.items():
         for x in subs or [""]: os.makedirs(os.path.join(root, t, x), exist_ok=True)
     projects.create(root)
     it.make_bins()
     return root, rb.project().GetMediaPool()
+
+
+def heard():
+    for _ in range(200):
+        if not speech.JOB["running"]: return
+        time.sleep(0.01)
+    assert False
 
 
 def bins(mp):
@@ -64,7 +73,7 @@ def test_loose_files_go_to_the_structure_and_back():
     assert files(root) == before and [x["name"] for x in pl["left"]] == ["x.zzz"]
     assert it.sort_now()["moved"] == 10
     now = files(root)
-    for f in ("02_AUDIO/MUSIC/Sunny day.wav", "02_AUDIO/SFX/door.wav", "02_AUDIO/VOICEOVER/VO_take1.wav", "01_VIDEO/C0001.MP4", "01_VIDEO/C0001M01.XML",
+    for f in ("02_AUDIO/MUSIC/Sunny day.wav", "02_AUDIO/SFX/door.wav", "02_AUDIO/VOICEOVER/VO_take1.wav", "01_VIDEO/B_ROLL/C0001.MP4", "01_VIDEO/B_ROLL/C0001M01.XML",
               "01_VIDEO/STOCK/pexels-city.mp4", "01_VIDEO/STILLS/photo.jpg", "04_GRAPHICS/LOGOS/client logo.png",
               "00_ADMIN/Video Scripts/Script v2.docx", "00_ADMIN/Project Docs/brief.pdf", "x.zzz", "half.mp4.part"):
         assert f in now, f
@@ -79,14 +88,14 @@ def test_dropped_folders():
     put(root, "from client", "a.mov"); put(root, "from client", "logo.svg"); put(root, "from client", "deep", "doc.pdf"); put(root, "from client", ".DS_Store")
     assert not it.sort_now()["errors"]
     assert [f for f in files(root) if not f.startswith(".")] == ["00_ADMIN/Project Docs/doc.pdf", "01_VIDEO/A7/PRIVATE/M4ROOT/CLIP/C9.MP4", "01_VIDEO/A7/PRIVATE/M4ROOT/THMBNL/C9T01.JPG",
-        "01_VIDEO/a.mov", "01_VIDEO/fx3/C1.MP4", "01_VIDEO/fx3/C1M01.XML", "01_VIDEO/fx3/day2/C2.MP4", "02_AUDIO/MUSIC/Album/b.wav",
+        "01_VIDEO/B_ROLL/a.mov", "01_VIDEO/B_ROLL/fx3/C1.MP4", "01_VIDEO/B_ROLL/fx3/C1M01.XML", "01_VIDEO/B_ROLL/fx3/day2/C2.MP4", "02_AUDIO/MUSIC/Album/b.wav",
         "02_AUDIO/MUSIC/song.wav", "04_GRAPHICS/LOGOS/logo.svg"], files(root)
     assert not os.path.exists(f"{root}/from client") and not os.path.exists(f"{root}/Music")
     it.import_tick(); b = bins(mp)
-    assert b["01_VIDEO/fx3"] == ["C1.MP4"] and b["01_VIDEO/fx3/day2"] == ["C2.MP4"] and b["01_VIDEO/A7"] == ["C9.MP4"]
+    assert b["01_VIDEO/B_ROLL/fx3"] == ["C1.MP4"] and b["01_VIDEO/B_ROLL/fx3/day2"] == ["C2.MP4"] and b["01_VIDEO/A7"] == ["C9.MP4"]
     assert b["02_AUDIO/MUSIC"] == ["song.wav"] and b["02_AUDIO/MUSIC/Album"] == ["b.wav"]
     r = it.undo()  # imported: they stay, or the clips would go offline
-    assert os.path.exists(f"{root}/01_VIDEO/fx3/C1.MP4") and "fx3" in r["in_use"] and os.path.exists(f"{root}/from client/deep/doc.pdf")
+    assert os.path.exists(f"{root}/01_VIDEO/B_ROLL/fx3/C1.MP4") and "fx3" in r["in_use"] and os.path.exists(f"{root}/from client/deep/doc.pdf")
 
 
 def test_used_files_never_move():
@@ -105,9 +114,9 @@ def test_used_files_never_move():
 
 def test_nothing_is_overwritten():
     root, _ = setup()
-    put(root, "01_VIDEO", "a.mp4", data=b"old"); put(root, "a.mp4", data=b"new")
+    put(root, "01_VIDEO", "B_ROLL", "a.mp4", data=b"old"); put(root, "a.mp4", data=b"new")
     it.sort_now()
-    assert open(f"{root}/01_VIDEO/a.mp4", "rb").read() == b"old" and open(f"{root}/01_VIDEO/a 2.mp4", "rb").read() == b"new"
+    assert open(f"{root}/01_VIDEO/B_ROLL/a.mp4", "rb").read() == b"old" and open(f"{root}/01_VIDEO/B_ROLL/a 2.mp4", "rb").read() == b"new"
 
 
 def test_auto_takes_only_new_finished_files():
@@ -116,8 +125,9 @@ def test_auto_takes_only_new_finished_files():
     f = put(root, "new.mp4")
     assert it.auto_tick() == 0
     open(f, "ab").write(b"more")  # still growing
-    assert it.auto_tick() == 0 and it.auto_tick() == 1
-    assert os.path.exists(f"{root}/old.mp4") and os.path.exists(f"{root}/01_VIDEO/new.mp4")
+    assert it.auto_tick() == 0 and it.auto_tick() == 0
+    heard(); assert it.auto_tick() == 1  # after listening to it
+    assert os.path.exists(f"{root}/old.mp4") and os.path.exists(f"{root}/01_VIDEO/B_ROLL/new.mp4")
     it.undo(); it.auto_tick(); it.auto_tick(); it.auto_tick()
     assert os.path.exists(f"{root}/new.mp4")  # undone files are left alone
 
@@ -260,10 +270,55 @@ def test_clips_in_master_go_to_the_bins():
     except it.IntakeError: pass
     r = it.sort_now(resolve=pl["resolve"]); b = bins(mp)
     assert r["clips"] == 6 and not r["moved"] and not r["errors"] and files(root) == disk
-    assert b["01_VIDEO"] == ["C0001.MP4", "loose.mov"] and b["01_VIDEO/B_ROLL"] == ["B-roll gym.mov"] and b["02_AUDIO/MUSIC"] == ["song.wav"]
+    assert b["01_VIDEO/B_ROLL"] == ["C0001.MP4", "B-roll gym.mov", "loose.mov"] and not b["01_VIDEO"] and b["02_AUDIO/MUSIC"] == ["song.wav"]
     assert b["01_VIDEO/A_ROLL"] == ["C2.MP4"] and b["01_VIDEO/A7"] == ["C9.MP4"] and len(mp.root.clips) == 3
     assert it.state()["undo"] == 6
-    v = next(x for x in mp.root.subs if x.n == "01_VIDEO"); mp.MoveClips([v.clips[0]], next(x for x in mp.root.subs if x.n == "05_VFX"))
+    v = next(x for x in next(x for x in mp.root.subs if x.n == "01_VIDEO").subs if x.n == "B_ROLL"); mp.MoveClips([v.clips[0]], next(x for x in mp.root.subs if x.n == "05_VFX"))
     assert it.undo()["clips"] == 5 and bins(mp)["05_VFX"] == ["C0001.MP4"] and not it.state()["undo"]
     mp.root.subs = []; pl = it.plan()  # no structure in Resolve yet: nothing moves
     assert not pl["clips"] and "Create structure" in " ".join(x["why"] for x in pl["clips_left"])
+
+
+def test_talking_clips_are_a_roll_and_the_user_can_switch():
+    root, mp = setup(); a = tempfile.mkdtemp()
+    vid = next(x for x in mp.root.subs if x.n == "01_VIDEO")
+    rb.import_media([put(a, "talk.mp4"), put(a, "wheel.mp4")], vid)  # an earlier sort left them loose in 01_VIDEO
+    rb.import_media([put(a, "talk 2.mp4")], mp.root); put(root, "talk 3.mp4")
+    assert it.plan()["listening"] == 4; heard(); pl = it.plan()
+    assert not pl["listening"] and {c["name"]: c["folder"] for c in pl["clips"]} == {
+        "talk.mp4": "01_VIDEO/A_ROLL", "talk 2.mp4": "01_VIDEO/A_ROLL", "wheel.mp4": "01_VIDEO/B_ROLL"}
+    own = {next(c["key"] for c in pl["clips"] if c["name"] == "wheel.mp4"): "stock", pl["moves"][0]["key"]: "b_roll", "x": "zzz"}
+    assert it.plan(own)["moves"][0]["folder"] == "01_VIDEO/B_ROLL"
+    assert it.sort_now(own=own)["clips"] == 3 and os.path.exists(f"{root}/01_VIDEO/B_ROLL/talk 3.mp4")
+    b = bins(mp); assert b["01_VIDEO/A_ROLL"] == ["talk 2.mp4", "talk.mp4"] and b["01_VIDEO/STOCK"] == ["wheel.mp4"]
+    assert not it.plan()["clips"] and it.undo()["clips"] == 3 and sorted(bins(mp)["01_VIDEO"]) == ["talk.mp4", "wheel.mp4"]
+
+
+def test_bins_dropped_into_master():
+    root, mp = setup(); a = tempfile.mkdtemp()
+    def bin(name, *names, up=None):
+        f = mp.AddSubFolder(up or mp.root, name)
+        if names: rb.import_media([put(a, n) for n in names], f)
+        return f
+    bin("day 2", "talk b.mp4", up=bin("Car shoot", "w1.mp4", "w2.mp4")); bin("Mixed", "m.mp4", "pic.jpg"); bin("Songs", "voiceover.wav")
+    bin("TL", "logo.png"); bin("Graphics of hub", "Caption_1234567890123.mov", "photo.jpg"); bin("Empty")
+    it.plan(); heard(); before = bins(mp); pl = it.plan()
+    assert {c["name"] for c in pl["clips"]} == {"w1.mp4", "w2.mp4", "talk b.mp4", "m.mp4", "pic.jpg", "voiceover.wav"}
+    assert it.sort_now()["clips"] == 6; b = bins(mp)
+    assert b["01_VIDEO/B_ROLL/Car shoot"] == ["w1.mp4", "w2.mp4"] and b["01_VIDEO/A_ROLL/Car shoot/day 2"] == ["talk b.mp4"]
+    assert b["01_VIDEO/B_ROLL"] == ["m.mp4"] and b["01_VIDEO/STILLS"] == ["pic.jpg"] and b["02_AUDIO/MUSIC"] == ["voiceover.wav"]
+    assert not {"Car shoot", "Mixed", "Songs"} & set(b) and {"TL", "Graphics of hub", "Empty", "01_VIDEO"} <= set(b)
+    assert it.undo()["clips"] == 6 and {k: v for k, v in bins(mp).items() if k in before} == before
+
+
+def test_silent_clip_needs_no_speech_support():
+    import importlib, subprocess
+    importlib.reload(speech); f = os.path.join(tempfile.mkdtemp(), "v.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=5", "-t", "2", f], check=True)
+    assert speech.hear(f) == "b_roll"
+    g = f[:-4] + "_loud.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-f", "lavfi", "-i", "sine", "-t", "2", g], check=True)
+    from amg import transcribe
+    old, transcribe.words = transcribe.words, lambda *a, **k: [{"text": w, "start": i * .5, "end": i * .5 + .45} for i, w in enumerate("hello this is my new gym".split())]
+    try: assert speech.hear(g) == "a_roll"
+    finally: transcribe.words = old

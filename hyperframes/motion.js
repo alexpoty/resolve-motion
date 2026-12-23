@@ -59,14 +59,17 @@ window.Motion = function (P, K) {
     return (v) => { const b = Math.min(v, 40 * s); if (b < .6) { node.style.filter = ""; return; } g.setAttribute("stdDeviation", axis === "x" ? `${b} 0` : axis === "y" ? `0 ${b}` : `${b * .6} ${b * .6}`); node.style.filter = `url(#${id})`; };
   }
   // travel with motion blur: M.travel(el, {x:[-400,0], y, scale, rotate}, at, dur, ease)
+  // The renderer blurs every plain tween along its real path (see blur in hyperframes_render.py); the live player
+  // has no shutter, so there the blur is an estimate from the speed.
   function travel(node, v, at = 0, dur = .8, e = "arrive", o = {}) {
-    node = q(node); const fn = gsap.parseEase(ease[e] || e), keys = Object.keys(v);
-    const dx = v.x ? Math.abs(v.x[1] - v.x[0]) : 0, dy = v.y ? Math.abs(v.y[1] - v.y[0]) : 0, ds = v.scale ? Math.abs(v.scale[1] - v.scale[0]) * 300 * s : 0;
-    const set = smear(node, ds > Math.max(dx, dy) ? "both" : dx >= dy ? "x" : "y"), reach = Math.max(dx, dy, ds), c = { p: 0 };
-    const val = (p) => { const k = fn(p), out = {}; keys.forEach((n) => { out[n] = v[n][0] + (v[n][1] - v[n][0]) * k; }); return out; };
-    const draw = () => { const p = c.p, h = .5 / (60 * dur); gsap.set(node, val(p)); set(o.blur === 0 ? 0 : Math.abs(fn(clamp(p + h)) - fn(clamp(p - h))) * reach * .32 * (o.blur || 1)); };
-    gsap.set(node, val(0));
-    tl.fromTo(c, { p: 0 }, { p: 1, duration: dur, ease: "none", onUpdate: draw, immediateRender: false }, at);
+    node = q(node); const keys = Object.keys(v), side = (i) => Object.fromEntries(keys.map((n) => [n, v[n][i]]));
+    if (o.blur === 0) node.dataset.motionBlur = "off";
+    tl.fromTo(node, side(0), { ...side(1), duration: dur, ease: ease[e] || e }, at);
+    if (P.lite && o.blur !== 0 && P.blur !== 0) {
+      const fn = gsap.parseEase(ease[e] || e), dx = v.x ? Math.abs(v.x[1] - v.x[0]) : 0, dy = v.y ? Math.abs(v.y[1] - v.y[0]) : 0, ds = v.scale ? Math.abs(v.scale[1] - v.scale[0]) * 300 * s : 0;
+      const set = smear(node, ds > Math.max(dx, dy) ? "both" : dx >= dy ? "x" : "y"), reach = Math.max(dx, dy, ds), h = .5 / (60 * dur), c = { p: 0 };
+      tl.fromTo(c, { p: 0 }, { p: 1, duration: dur, ease: "none", immediateRender: false, onUpdate: () => set(Math.abs(fn(clamp(c.p + h)) - fn(clamp(c.p - h))) * reach * .32 * (o.blur || 1)) }, at);
+    }
     if (o.fade) tl.fromTo(node, { opacity: 0 }, { opacity: 1, duration: Math.min(.3, dur * .5), ease: "sine.out" }, at);
     return at + dur;
   }
@@ -116,7 +119,7 @@ window.Motion = function (P, K) {
     else tl.to(node, { opacity: 0, y: `-=${18 * s}`, filter: `blur(${10 * s}px)`, duration: d, ease: "sine.inOut" }, at);
     return at + d;
   }
-  function travelOut(node, dist, at, d) { const set = smear(node, "x"), c = { p: 0 }; tl.to(c, { p: 1, duration: d, ease: "none", onUpdate: () => { const k = c.p ** 3; gsap.set(node, { x: dist * k }); set(c.p > 0 && c.p < 1 ? 3 * c.p * c.p * dist * .02 : 0); } }, at); }
+  function travelOut(node, dist, at, d) { tl.to(node, { x: dist, duration: d, ease: "power3.in" }, at); }
 
   // number that counts with digits that don't jump around
   function count(node, from, to, at = 0, dur = 1.1, fmt) {
@@ -173,7 +176,11 @@ window.Motion = function (P, K) {
     if (exit) tl.fromTo(c, { o: 0 }, { o: 1, duration: .75, ease: ease.swing, immediateRender: false, onUpdate: paint }, Math.max(.9, D - .8));
   }
   // called after the scene is built: what the scene itself did not take care of
+  const asked = [];
   function finish() {
+    if (P.effect) flags.left = true;  // nothing but effects: they come and go by themselves
+    const all = [...asked, ...(P.fx || [])];
+    if (all.length) window.MotionFX({ P, stage, tl, W, H, D, s, accent: C.accent, full: P.covers === "full" }).apply(all);
     if (P.covers === "full") {
       const dir = P.curtain || ["up", "left", "up", "right"][String(P.title || P.html || "").length % 4], room = D > 1.8;
       curtain(dir, flags.ground && !flags.enter, room && !flags.exit);
@@ -183,7 +190,8 @@ window.Motion = function (P, K) {
   }
 
   // darken the footage a little where text sits (instead of a box)
-  function scrim(side = "bottom", o = .55) { const n = document.createElement("div"); n.className = "abs scrim"; const a = { bottom: 0, top: 180, left: 90, right: 270 }[side] ?? 0; n.style.cssText = `inset:0;background:linear-gradient(${a}deg,rgba(0,0,0,${o}),rgba(0,0,0,${o * .5}) 24%,transparent 52%)`; stage.prepend(n); tl.fromTo(n, { opacity: 0 }, { opacity: 1, duration: .6, ease: "sine.inOut" }, 0); tl.to(n, { opacity: 0, duration: .5, ease: "sine.inOut" }, D - .53); return n; }
+  function scrim(side = "bottom", o = .55) { const n = document.createElement("div"); n.className = "abs scrim"; const a = { bottom: 0, top: 180, left: 90, right: 270 }[side] ?? 0; n.style.cssText = `inset:0;background:linear-gradient(${a}deg,rgba(0,0,0,${o}),rgba(0,0,0,${o * .5}) 24%,transparent 52%)`; stage.before(n);  // outside the stage: a shake or a glitch moves the graphic, not the shade under it
+    tl.fromTo(n, { opacity: 0 }, { opacity: 1, duration: .6, ease: "sine.inOut" }, 0); tl.to(n, { opacity: 0, duration: .5, ease: "sine.inOut" }, D - .53); return n; }
 
   // ---------------------------------------------------------------- 3D
   // M.three((T) => { ...build with T.scene, T.camera; return (t) => {pose at second t} }, {fov, box:[x,y,w,h]})
@@ -206,14 +214,34 @@ window.Motion = function (P, K) {
     const pose = build(api) || (() => {}), c = { t: 0 };
     // the camera glides around the object from the first frame to the last (o.orbit degrees, 0 = locked)
     const arc = (o.orbit ?? 9) * Math.PI / 180, Y = new X.Vector3(0, 1, 0), turn = new X.Quaternion();
-    function frame() {
-      pose(c.t); const p0 = camera.position.clone(), q0 = camera.quaternion.clone(), k = c.t / D;
+    function shot(t) {
+      pose(t); const p0 = camera.position.clone(), q0 = camera.quaternion.clone(), k = t / D;
       if (arc) { const a = arc * (k - .5); camera.position.applyAxisAngle(Y, a).multiplyScalar(1.03 - .06 * k); camera.quaternion.premultiply(turn.setFromAxisAngle(Y, a)); }
-      R.render(scene, camera); camera.position.copy(p0); camera.quaternion.copy(q0);
+      return () => { camera.position.copy(p0); camera.quaternion.copy(q0); };
     }
-    frame(); tl.fromTo(c, { t: 0 }, { t: D, duration: D, ease: "none", onUpdate: frame }, 0); api.canvas = cv; return api;
+    // real motion blur: a fast frame is the average of moments inside the shutter, a slow one is drawn once
+    const shutter = P.lite || o.blur === 0 ? 0 : (P.blur ?? 1) * .75 / 30, most = o.samples ?? 12, pt = new X.Vector3();
+    function marks(t) {
+      const back = shot(t), out = []; scene.updateMatrixWorld(); camera.updateMatrixWorld();
+      scene.traverseVisible((n) => { if (!n.isMesh || n.material.isShadowMaterial) return; const g = n.geometry; if (!g.boundingBox) g.computeBoundingBox(); const b = g.boundingBox;
+        [b.min, b.max].forEach((v) => { pt.copy(v).applyMatrix4(n.matrixWorld).project(camera); out.push(n.id, pt.x * bw / 2, pt.y * bh / 2); }); });
+      back(); return out;
+    }
+    function reach(t) { const a = marks(Math.max(0, t - shutter / 2)), b = marks(Math.min(D, t + shutter / 2)); let far = 0; if (a.length !== b.length) return 0; for (let i = 0; i < a.length; i += 3) if (a[i] === b[i]) far = Math.max(far, Math.hypot(a[i + 1] - b[i + 1], a[i + 2] - b[i + 2])); return Math.min(far, 2000); }
+    let out = null, sum = null;
+    if (shutter) {
+      cv.removeAttribute("class"); out = document.createElement("canvas"); out.className = "abs"; out.width = bw; out.height = bh; out.style.cssText = cv.style.cssText; cv.replaceWith(out);
+      sum = out.getContext("2d", { colorType: "float16", pixelFormat: "float16" });  // 16 bit, or the average shows bands
+    }
+    function frame() {
+      const n = shutter ? clamp(Math.ceil(reach(c.t) / (3 * s)), 1, most) : 1;
+      if (sum) { sum.globalCompositeOperation = "source-over"; sum.clearRect(0, 0, bw, bh); sum.globalCompositeOperation = "lighter"; sum.globalAlpha = 1 / n; }
+      for (let i = 0; i < n; i++) { const back = shot(clamp(c.t + (n > 1 ? ((i + .5) / n - .5) * shutter : 0), 0, D)); R.render(scene, camera); back(); if (sum) sum.drawImage(cv, 0, 0); }
+      api.samples = n;
+    }
+    frame(); tl.fromTo(c, { t: 0 }, { t: D, duration: D, ease: "none", onUpdate: frame }, 0); api.canvas = out || cv; return api;
   }
 
   const fit = (node, maxW, max = 400, min = 24) => { node = q(node); let z = max * s; node.style.whiteSpace = "nowrap"; node.style.fontSize = z + "px"; const w = node.scrollWidth; if (w > maxW) node.style.fontSize = Math.max(min * s, z * maxW / w) + "px"; return parseFloat(node.style.fontSize); };
-  return { P, K, W, H, D, s, stage, tl, ease, C, F, rand, clamp, mix, alpha, bright, contrast, split, reveal, leave, travel, count, draw, ground, scrim, three, fit, grain, q, finish, exit: (how) => { flags.exit = how === "cut"; } };
+  return { P, K, W, H, D, s, stage, tl, ease, C, F, rand, clamp, mix, alpha, bright, contrast, split, reveal, leave, travel, count, draw, ground, scrim, three, fit, grain, q, finish, fx: (kind, o = {}) => { asked.push({ ...o, kind }); }, exit: (how) => { flags.exit = how === "cut"; } };
 };

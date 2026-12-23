@@ -7,7 +7,9 @@ Rules that keep the user's work safe:
 - only what was dropped into the media folder is sorted: loose files, and folders that are not part of the
   structure. A folder of one kind (a camera card, a music pack) moves whole, a mixed one is sorted file by file
 - a file Resolve or Motion already uses is never moved (the clip would go offline)
-- clips lying loose in Resolve's Master bin go to the matching bins; their files on disk stay where they are
+- clips lying in Resolve's Master bin, loose or in bins dropped there, go to the matching bins; their files on disk
+  stay where they are
+- video whose name says nothing is A-roll when somebody talks in it, else B-roll (speech.py)
 - existing folders are used first; a missing one is made only when nothing fits
 - nothing is overwritten, and every sort can be undone
 State lives in files.json next to the project file (00_ADMIN/Hub or .motion). Only the panel process writes it.
@@ -25,6 +27,7 @@ import wave
 import zipfile
 
 from . import projects
+from . import speech
 from . import resolve_bridge as rb
 
 LOCK = threading.RLock()
@@ -63,6 +66,7 @@ KINDS = {
 }
 CLASS = {**dict.fromkeys(("video", "a_roll", "b_roll", "stock"), "video"),
          **dict.fromkeys(("music", "sfx", "voiceover", "dialogue", "audio"), "audio"), "still": "still"}
+CHOICES = {"video": ["a_roll", "b_roll", "stock", "video"], "audio": ["music", "sfx", "voiceover", "dialogue"]}  # what the user can switch in the plan
 IMPORTABLE = {"video", "audio", "a_roll", "b_roll", "stock", "still", "music", "sfx", "voiceover", "dialogue", "logo"}
 
 VIDEO = set(".mp4 .mov .mxf .m4v .mkv .avi .mts .m2ts .webm .braw .r3d .crm .insv .360".split())
@@ -441,7 +445,27 @@ def _folder_kind(name: str) -> str | None:
     return next((k for k, v in KINDS.items() if n in v[2] and n not in {*_VIDEO, *_AUDIO, *_GFX, *_DOCS}), None)
 
 
-def _plan(p: dict, d: dict, only: list | None = None) -> dict:
+class _Kinds:
+    """kind_of() plus what was heard in the clips. ask = files somebody still has to listen to."""
+    def __init__(self, folder: str, own: dict | None = None):
+        self.heard, self.own, self.ask = speech.known(folder), own or {}, []
+
+    def __call__(self, path: str) -> str | None:
+        kind = kind_of(path)
+        if kind == "video":
+            kind = speech.ask(path, self.heard)
+            if kind is None:
+                self.ask.append(path)
+        return kind or "b_roll" if os.path.splitext(path)[1].lower() in VIDEO else kind
+
+    def chosen(self, key: str, kind: str) -> str | None:
+        """The user's own choice in the plan, if it fits this kind of file."""
+        own = self.own.get(key)
+        return own if own in CHOICES.get(CLASS.get(kind, kind), ()) else None
+
+
+def _plan(p: dict, d: dict, only: list | None = None, kinds: _Kinds | None = None) -> dict:
+    kinds_of = kinds or _Kinds(p["folder"])
     root = _need_media(p["folder"], d)
     items = _dropped(root) if only is None else only
     used = used_by_resolve(p) if items else (set(), [])
@@ -459,8 +483,10 @@ def _plan(p: dict, d: dict, only: list | None = None) -> dict:
         return "still copying" if _sig(path) is None else None
 
     def put(path, kind, count=1, side=False, bins=()):
+        own = None if side else kinds_of.chosen(path, kind)
+        kind = own or kind
         dest = target_for(kind, root, d, tree)
-        moves.append({"path": path, "name": show(path), "kind": kind, "label": KINDS[kind][0], "side": side, "dest": dest,
+        moves.append({"key": path, "own": own, "choices": [] if side else CHOICES.get(CLASS.get(kind, kind), []), "path": path, "name": show(path), "kind": kind, "label": KINDS[kind][0], "side": side, "dest": dest,
                       "folder": show(dest), "new_folder": not os.path.isdir(dest), "count": count, "bins": list(bins)})
 
     def loose(files):
@@ -474,9 +500,9 @@ def _plan(p: dict, d: dict, only: list | None = None) -> dict:
             main, why = owner(f), busy(f)
             if not why and main and main not in went:
                 why = "belongs to a clip that stays here"
-            kind = None if why else went[main] if main else kind_of(f)
+            kind = None if why else went[main] if main else kinds_of(f)
             if kind:
-                went[f] = kind
+                went[f] = kinds_of.chosen(f, kind) or kind
                 put(f, kind, side=bool(main))
             else:
                 left.append({"name": show(f), "path": f, "why": why or "unknown type"})
@@ -497,7 +523,7 @@ def _plan(p: dict, d: dict, only: list | None = None) -> dict:
         bundled = any(x.lower().endswith(BUNDLE) for _, ds, _ in os.walk(path) for x in ds)
         card = bool({x.lower() for _, ds, _ in os.walk(path) for x in ds} & (CARD - {"clip", "contents"})) \
             and any(os.path.splitext(f)[1].lower() in VIDEO for f in files)
-        media = [(f, k) for f, k in ((f, kind_of(f)) for f in files) if k and (not card or CLASS.get(k) == "video")
+        media = [(f, k) for f, k in ((f, (kind_of if card or bundled else kinds_of)(f)) for f in files) if k and (not card or CLASS.get(k) == "video")
                  and os.path.splitext(f)[1].lower() not in SIDECAR]
         classes = {CLASS.get(k, k) for _, k in media}
         if len(classes) != 1 or not classes <= {"video", "audio", "still"} or bundled and not card:  # mixed: look inside
@@ -532,7 +558,7 @@ def _bin_for(path: str, kind: str, root: str, d: dict, tree: list) -> list:
     """Bin of a clip: the folder its file already has in the structure, else the one for its kind."""
     if _key(path).startswith(_key(root) + os.sep):
         parts = _parts(root, os.path.dirname(path))
-        if parts and _is_structure(root, parts[0]) and _plain(parts[0]) not in SKIP_FOLDERS | set(_DOCS):
+        if len(parts) > 1 and _is_structure(root, parts[0]) and _plain(parts[0]) not in SKIP_FOLDERS | set(_DOCS):
             card = next((i for i, x in enumerate(parts) if i and x.lower() in CARD), len(parts))
             return parts[:card]
     dest = target_for(kind, root, d, tree)
@@ -540,34 +566,86 @@ def _bin_for(path: str, kind: str, root: str, d: dict, tree: list) -> list:
     return _parts(root, dest) if inside else KINDS[kind][1].split("/")
 
 
-def _plan_clips(p: dict, d: dict) -> dict:
-    """Clips lying loose in the Master bin and the bins they belong to. Timelines, titles and graphics made by
-    the hub are left alone. resolve = name of the Resolve project, None when it can't be checked."""
-    root = _need_media(p["folder"], d)
-    out = {"resolve": None, "clips": [], "left": []}
+def _hub_bins(rp) -> set:
+    """Ids and names of bins that hold the hub's own graphics: never sorted."""
+    from . import naming
+    saved = (projects.active() or {}).get("bin") or {}
+    return {"AMG", saved.get("uid"), saved.get("name"), *naming.timeline_names()} - {None}
+
+
+def _bin_clips(folder, sub: tuple = ()) -> list:
+    """[(clip, file, names of the bins below this one)], with everything inside."""
+    out = [(c, c.GetClipProperty("File Path"), sub) for c in folder.GetClipList() or []]
+    for b in folder.GetSubFolderList() or []:
+        out += _bin_clips(b, (*sub, b.GetName()))
+    return [(c, f, s) for c, f, s in out if isinstance(f, str) and f]
+
+
+def _plan_clips(p: dict, d: dict, kinds: _Kinds | None = None) -> dict:
+    """Clips lying in the Master bin, loose or in bins dropped there, and the bins they belong to. A dropped bin of
+    one kind keeps its name inside the right bin, a mixed one is sorted clip by clip. Clips lying loose in 01_VIDEO and
+    02_AUDIO are taken too: they belong in the bins inside. Timelines, titles and graphics
+    made by the hub are left alone. resolve = name of the Resolve project, None when it can't be checked."""
+    root, kinds = _need_media(p["folder"], d), kinds or _Kinds(p["folder"])
+    out = {"root": root, "resolve": None, "clips": [], "left": []}
     try:
         if not _right_resolve_project(p):
             return out
         rp = rb.project()
-        master = rp.GetMediaPool().GetRootFolder()
-        clips = [(c, c.GetClipProperty("File Path")) for c in master.GetClipList() or []]
-        bins = {_plain(b.GetName()) for b in master.GetSubFolderList() or []}
+        master, skip = rp.GetMediaPool().GetRootFolder(), _hub_bins(rp)
+        subs = master.GetSubFolderList() or []
+        bins = {_plain(b.GetName()) for b in subs}
+        groups = [(None, [(c, f, ()) for c, f in ((c, c.GetClipProperty("File Path")) for c in master.GetClipList() or [])
+                          if isinstance(f, str) and f])]
+        groups += [(b, _bin_clips(b)) for b in subs
+                   if not {b.GetName(), rb.uid(b)} & skip and not _is_structure(root, b.GetName())]
+        tree = _tree(root)
+        tops = {_plain(x[0]) for x in (_parts(root, target_for(k, root, d, tree)) for k in ("video", "audio")) if len(x) == 1}
+        groups += [(b, [(c, f, ()) for c, f in ((c, c.GetClipProperty("File Path")) for c in b.GetClipList() or []) if isinstance(f, str) and f])
+                   for b in subs if _plain(b.GetName()) in tops]
         out["resolve"] = rp.GetName()
     except Exception:
         return out
-    tree = _tree(root)
-    for c, path in clips:
-        if not isinstance(path, str) or not path or projects.RENDER_RE.match(os.path.basename(path)):
-            continue
-        name, kind = c.GetName(), kind_of(path)
-        if not kind:
-            out["left"].append({"name": name, "path": path, "why": "unknown type"})
-            continue
-        parts = _bin_for(path, kind, root, d, tree)
+
+    def put(c, path, kind, key, source, inside=(), group=None):
+        own = kinds.chosen(key, kind)
+        if own:
+            dest = target_for(own, root, d, tree)
+            parts = _parts(root, dest) if _key(dest).startswith(_key(root) + os.sep) else KINDS[own][1].split("/")
+        else:
+            parts = _bin_for(path, kind, root, d, tree)
         if _plain(parts[0]) not in bins:
-            out["left"].append({"name": name, "path": path, "why": f"no bin {parts[0]} in Resolve, press Create structure"})
-            continue
-        out["clips"].append({"id": rb.uid(c), "name": name, "bin": parts, "folder": "/".join(parts), "clip": c})
+            out["left"].append({"name": c.GetName(), "path": path, "why": f"no bin {parts[0]} in Resolve, press Create structure"})
+            return
+        if not own and parts != _bin_for("", kind, root, d, tree):
+            inside = ()     # the file already has its own folder on disk: the bin repeats that
+        kind = own or kind
+        parts = [*parts, *inside]
+        if [_plain(x) for x in parts] == [_plain(x) for x in source]:
+            return      # lies there already
+        out["clips"].append({"id": rb.uid(c), "key": key, "name": c.GetName(), "kind": kind, "own": own, "group": group, "bin": parts, "from": list(source),
+                             "folder": "/".join(parts), "choices": CHOICES.get(CLASS.get(kind, kind), []), "clip": c})
+
+    for b, clips in groups:
+        if any(projects.RENDER_RE.match(os.path.basename(f)) for _, f, _ in clips):
+            if b and _plain(b.GetName()) not in tops:
+                continue
+            clips = [x for x in clips if not projects.RENDER_RE.match(os.path.basename(x[1]))]
+        home = bool(b) and _plain(b.GetName()) in tops
+        if home:
+            clips = [x for x in clips if not projects.RENDER_RE.match(os.path.basename(x[1]))]
+        found, top = [(c, f, sub, kinds(f)) for c, f, sub in clips], [b.GetName()] if b else []
+        out["left"] += [{"name": c.GetName(), "path": f, "why": "unknown type"} for c, f, _, k in found if not k]
+        found = [x for x in found if x[3]]
+        classes = {CLASS.get(k) for *_, k in found}
+        if b and not home and len(classes) == 1 and None not in classes:
+            cls, hint = classes.pop(), _folder_kind(top[0])
+            named = hint and CLASS.get(hint) == cls
+            for c, f, sub, kind in found:
+                put(c, f, hint if named else kind, f"bin:{rb.uid(b)}", (*top, *sub), sub if named else (*top, *sub), top[0])
+        else:
+            for c, f, sub, kind in found:
+                put(c, f, kind, f"clip:{rb.uid(c)}", (*top, *sub))
     return out
 
 
@@ -583,29 +661,42 @@ def _sort_clips(pl: dict, batch: dict) -> list:
         except Exception as e:
             errors.append(f"{'/'.join(parts)}: {e}")
             continue
-        batch["clips"] += [{"id": m["id"], "bin": rb.uid(folder)} for m in ms if m["id"] in there]
+        batch["clips"] += [{"id": m["id"], "bin": rb.uid(folder), "from": m["from"]} for m in ms if m["id"] in there]
         errors += [f"{m['name']}: Resolve did not move it" for m in ms if m["id"] not in there]
+    for top in {c["from"][0] for c in batch["clips"] if c["from"]}:
+        if not _is_structure(pl["root"], top):
+            rb.drop_empty_bin(top)
     return errors
 
 
 def _unsort_clips(batch: dict) -> int:
-    """Back to the Master bin; a clip the user has moved elsewhere since then stays there."""
-    master, n = rb.project().GetMediaPool().GetRootFolder(), 0
-    for b in {c["bin"] for c in batch.get("clips", [])}:
-        folder, ids = rb._find_bin(master, b), {c["id"] for c in batch["clips"] if c["bin"] == b}
+    """Back to where they lay; a clip the user has moved elsewhere since then stays there."""
+    mp, n, groups = rb.project().GetMediaPool(), 0, {}
+    master = mp.GetRootFolder()
+    for c in batch.get("clips", []):
+        groups.setdefault((c["bin"], tuple(c.get("from", ()))), set()).add(c["id"])
+    for (b, parts), ids in groups.items():
+        folder = rb._find_bin(master, b)
         clips = [c for c in (folder.GetClipList() or [] if folder else []) if rb.uid(c) in ids]
-        n += len(rb.move_clips(clips, master)) if clips else 0
+        if clips:
+            home = master
+            for name in parts:
+                home = next((x for x in home.GetSubFolderList() or [] if x.GetName() == name), None) or mp.AddSubFolder(home, name) or home
+            n += len(rb.move_clips(clips, home))
     return n
 
 
-def plan() -> dict:
-    """What a sort would do. Moves nothing."""
+def plan(own: dict | None = None) -> dict:
+    """What a sort would do. Moves nothing. own = {key: kind} the user has switched in the list.
+    listening = clips somebody still has to listen to; that starts here, in the background."""
     p = _open_project()
     with LOCK:
-        d = _load(p["folder"])
-        pool = _plan_clips(p, d)
-        return {**_plan(p, d), "resolve": pool["resolve"], "clips": [{k: v for k, v in m.items() if k != "clip"} for m in pool["clips"]],
-                "clips_left": pool["left"]}
+        d, kinds = _load(p["folder"]), _Kinds(p["folder"], own)
+        pool = _plan_clips(p, d, kinds)
+        out = {**_plan(p, d, kinds=kinds), "resolve": pool["resolve"], "clips": [{k: v for k, v in m.items() if k != "clip"} for m in pool["clips"]],
+               "clips_left": pool["left"], "listening": len(set(kinds.ask))}
+    speech.listen(p["folder"], list(dict.fromkeys(kinds.ask)))
+    return out
 
 
 def _mkdirs(path: str) -> list:
@@ -682,15 +773,25 @@ def _drop_empty(folder: str) -> bool:
         return False
 
 
-def sort_now(confirm: bool = False, resolve: str | None = None) -> dict:
+def skip_listening() -> None:
+    p = _open_project()
+    with LOCK:
+        d, kinds = _load(p["folder"]), _Kinds(p["folder"])
+        _plan_clips(p, d, kinds)
+        _plan(p, d, kinds=kinds)
+        speech.skip(kinds.ask)
+
+
+def sort_now(confirm: bool = False, resolve: str | None = None, own: dict | None = None) -> dict:
     """resolve: the Resolve project the user saw in the plan; clips of any other one are not touched."""
     p = _open_project()
     with LOCK:
-        d = _load(p["folder"])
-        pl = _plan(p, d)
+        speech.stop()
+        d, kinds = _load(p["folder"]), _Kinds(p["folder"], own)
+        pl = _plan(p, d, kinds=kinds)
         if not pl["checked"] and not confirm:
             return {**pl, "need_confirm": True}
-        pool = _plan_clips(p, d)
+        pool = _plan_clips(p, d, kinds)
         if resolve and pool["resolve"] != resolve:
             raise IntakeError(f"The Resolve project “{resolve}” is no longer open. Press Sort files again.")
         return _sort(p, d, pl, pool)
@@ -786,7 +887,12 @@ def auto_tick() -> int:
             _sizes[f] = s
         if not ready:
             return 0
-        pl = _plan(p, d, ready)
+        kinds = _Kinds(p["folder"])
+        pl = _plan(p, d, ready, kinds)
+        if pl["checked"] and kinds.ask:
+            AUTO_NOTE["text"] = f"Listening to {len(set(kinds.ask))} new clip(s) before sorting them"
+            speech.listen(p["folder"], list(dict.fromkeys(kinds.ask)))
+            return 0
         if not pl["checked"]:
             AUTO_NOTE["text"] = f"{len(ready)} new file(s) wait until this video's project is open in Resolve"
             return 0
@@ -1053,7 +1159,7 @@ def state() -> dict:
             "undo": len(d["batches"][-1]["moves"]) + len(d["batches"][-1].get("clips", [])) if d["batches"] else 0,
             "waiting": sum(not q.get("error") for q in d["queue"]),
             "failed": [{"name": os.path.basename(q["path"]), "why": q["error"]} for q in d["queue"] if q.get("error")],
-            "caught": d["caught"][::-1][:20], "grab": grab}
+            "caught": d["caught"][::-1][:20], "listen": dict(speech.JOB), "grab": grab}
 
 
 def handle(what: str, data: dict, settings: dict, save_settings, busy: bool) -> tuple:
@@ -1064,9 +1170,13 @@ def handle(what: str, data: dict, settings: dict, save_settings, busy: bool) -> 
     out = {}
     try:
         if what == "plan":
-            out = plan()
+            out = plan(data.get("kinds"))
         elif what == "sort":
-            out = sort_now(bool(data.get("confirm")), data.get("resolve"))
+            out = sort_now(bool(data.get("confirm")), data.get("resolve"), data.get("kinds"))
+        elif what == "listen_stop":
+            speech.stop()
+        elif what == "listen_skip":
+            skip_listening()
         elif what == "undo":
             out = undo()
         elif what == "bins":

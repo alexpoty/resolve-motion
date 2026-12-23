@@ -3,7 +3,7 @@
 Movement has a job: bring something in, show how it works, move attention, take it away. If you can't name the job, don't move it.
 
 Timing
-- Entrance 0.6-0.9 s for objects and headlines, 0.4-0.55 s per word, blur that follows the speed. Exit 0.4-0.75 s: people see how things leave.
+- Entrance 0.6-0.9 s for objects and headlines, 0.4-0.55 s per word, motion blur comes by itself. Exit 0.4-0.75 s: people see how things leave.
 - Every movement starts from rest and lands slowly. No power.out or expo.out on something that moves: they start at full speed and read as a jerk. Use M.ease.
 - Nothing pops in or blinks out. The first and the last frame of a graphic are nearly empty, unless it is a hard cut on purpose.
 - Words one after another every 0.06-0.12 s. Two objects overlap by 30-50 %: the second starts before the first has landed.

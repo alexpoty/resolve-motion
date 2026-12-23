@@ -82,7 +82,7 @@
     else tl.to(w.b, { color: onKey, duration: .25, ease: "sine.inOut" }, t);
   }
 
-  const go = () => { const list = (P.chunks || []).filter((c) => !covered(c)); list.forEach((c, i) => { c.next = i + 1 < list.length ? list[i + 1].start : D + 1; phrase(c); }); if (tl.duration() < D) tl.set({}, {}, D); window.__timelines = window.__timelines || {}; window.__timelines.main = tl; tl.seek(0, false); };
+  const go = () => { const list = (P.chunks || []).filter((c) => !covered(c)); list.forEach((c, i) => { c.next = i + 1 < list.length ? list[i + 1].start : D + 1; phrase(c); }); if ((P.fx || []).length) window.MotionFX({ P, stage, tl, W, H, D, s, accent: C.accent }).apply(P.fx); if (tl.duration() < D) tl.set({}, {}, D); window.__timelines = window.__timelines || {}; window.__timelines.main = tl; tl.seek(0, false); };
   const hf = window.__hf = window.__hf || {}; hf.buildReady = hf.buildReady || {};
   hf.buildReady.subs = Promise.all([document.fonts.ready, ...[...document.fonts].map((f) => f.load().catch(() => {}))]).then(go);
 })();
