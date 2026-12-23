@@ -1,6 +1,6 @@
 """Resolve Motion: motion graphics for DaVinci Resolve."""
 
-__version__ = "0.0.16"
+__version__ = "0.0.17"
 
 
 def _fix_tls() -> None:
