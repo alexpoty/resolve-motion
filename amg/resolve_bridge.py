@@ -12,7 +12,6 @@ import os
 import re
 import struct
 import sys
-import tempfile
 import time
 import zlib
 
@@ -628,12 +627,20 @@ def place_clip(mp_item, t_sec: float, dur_sec: float, track: int, src_start: int
     f = fps()
     dur = max(1, int(round(dur_sec * f)))
     rec = sec_to_frame(t_sec)
-    info = {"mediaPoolItem": mp_item, "startFrame": src_start, "endFrame": src_start + dur - 1,
-            "trackIndex": track, "recordFrame": rec, "mediaType": 1}
-    items = mp.AppendToTimeline([info]) or []
-    if not items:
-        raise ResolveError("AppendToTimeline failed (is the track locked or the range occupied?)")
+    # Resolve versions count endFrame differently (last frame used, or first one not used): the placed clip tells
+    for extra in (_end_extra[0], 1):
+        info = {"mediaPoolItem": mp_item, "startFrame": src_start, "endFrame": src_start + dur - 1 + extra,
+                "trackIndex": track, "recordFrame": rec, "mediaType": 1}
+        items = mp.AppendToTimeline([info]) or []
+        if not items:
+            raise ResolveError("AppendToTimeline failed (is the track locked or the range occupied?)")
+        if extra or int(items[0].GetEnd()) - int(items[0].GetStart()) != dur - 1 or not timeline().DeleteClips([items[0]], False):
+            break
+        _end_extra[0] = 1
     return items[0]
+
+
+_end_extra = [0]
 
 
 def _transparent_png(w: int, h: int) -> bytes:
@@ -649,6 +656,15 @@ def _transparent_png(w: int, h: int) -> bytes:
 _holder_cache = {}
 
 
+def cache_dir(sub: str) -> str:
+    """Small working files belong to the video's project folder too; without a project, to the general one."""
+    from . import projects
+    root = projects.folder_of_active()
+    d = os.path.join(root, projects.meta_dir(root), "cache", sub) if root else os.path.join(WORK_DIR, sub)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
 def holder_item():
     """Transparent still in the media pool, used as a container for graphics."""
     w, h = resolution()
@@ -656,9 +672,7 @@ def holder_item():
     key = (uid(project()) or project().GetName(), uid(timeline()) or timeline().GetName(), w, h)
     if key in _holder_cache:
         return _holder_cache[key]
-    d = os.path.join(WORK_DIR, "holders", f"{w}x{h}")
-    os.makedirs(d, exist_ok=True)
-    path = os.path.join(d, "amg_holder_blank.png")
+    path = os.path.join(cache_dir(os.path.join("holders", f"{w}x{h}")), "amg_holder_blank.png")
     if not os.path.exists(path):
         with open(path, "wb") as fh:
             fh.write(_transparent_png(w, h))
@@ -691,8 +705,7 @@ def apply_graph(item, graph: "fx.FusionGraph") -> dict:
     comp = _comp_of(item)
     attrs = comp.GetAttrs() or {}
     graph.offset(int(attrs.get("COMPN_GlobalStart", 0) or 0))
-    os.makedirs(os.path.join(WORK_DIR, "settings"), exist_ok=True)
-    path = os.path.join(WORK_DIR, "settings", graph.prefix + ".setting")
+    path = os.path.join(cache_dir("settings"), graph.prefix + ".setting")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(graph.setting_text())
     lua_path = path.replace("\\", "/")
@@ -773,10 +786,6 @@ def export_frame(t_sec: float) -> str:
     if not ok or not os.path.exists(path):
         raise ResolveError("ExportCurrentFrameAsStill failed")
     return path
-
-
-def tempdir() -> str:
-    return tempfile.mkdtemp(prefix="amg_")
 
 
 # ------------------------------------------------ per-project output folder

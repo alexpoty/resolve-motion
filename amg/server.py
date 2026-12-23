@@ -435,7 +435,7 @@ def _render_file(template: str, props: dict, t0: float, t1: float, brand: str | 
         props = (cuts if template == "Cut" else fxs).prepare(props, t0, t1, final=True)
     src = props.get("srcPath")
     if src and os.path.exists(src):  # the shared image cache may have been cleaned since the draft was made
-        props = {**props, "src": rr.stage_asset(src)}
+        props = {**props, "src": src if engine == "hyperframes" else rr.stage_asset(src)}
     (hfr if engine == "hyperframes" else rr).render_clip(template, props, kit, w, h, rb.fps(), t1 - t0, out)
     return out
 
@@ -1350,7 +1350,8 @@ def eg_image_card(source: str, start_sec: float, end_sec: float, x: float = 0.5,
         path = os.path.expanduser(source)
         if not os.path.exists(path):
             raise rb.ResolveError(f"File not found: {path}")
-    src = rr.stage_asset(path)
+    # HyperFrames reads the project's own picture; only Remotion needs a copy in its public folder
+    src = os.path.abspath(path) if _pick_engine("ImageCard", renderer) == "hyperframes" else rr.stage_asset(path)
     res = _remotion_overlay("ImageCard", {"src": src, "x": x, "y": y, "w": w, "frame": frame, "tilt": tilt,
                                           "caption": caption, "floatPx": float_px, "srcPath": path}, start_sec, end_sec, track, brand,
                              renderer)
