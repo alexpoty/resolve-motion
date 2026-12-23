@@ -128,7 +128,7 @@
     D.querySelectorAll("[data-split]").forEach(e => e.classList.toggle("on", !!+e.dataset.split === !!o.split));
     d("#sel_ghint").textContent = by === "topic" && b ? "B-roll joins what was said around the time it was shot." : g.much && by === "none" ? "That is a lot for one long run. Sections make it easier to find things." : by !== "none" && (!o.split || !fresh) ? "A blue marker starts every section." : "";
     D.querySelectorAll("[data-above]").forEach(e => e.classList.toggle("on", !!+e.dataset.above === !!o.above));
-    d("#sel_ahint").textContent = o.above ? "Every clip in full: selects on the upper track, what was not taken stays under them." : "Only the selects, one after another in the order you see.";
+    d("#sel_ahint").textContent = o.above ? "Every clip in full: selects on the upper track, what was not taken stays under them." + (a && r.lines.some((l, i) => i && l.on && r.lines[i - 1].on && l.id < r.lines[i - 1].id) ? " Lines lie in shooting order here. To keep the order you see, use Selects only." : "") : "Only the selects, one after another in the order you see.";
     const spots = r.places.length, tick2 = (k, on, no) => { d("#sel_x_" + k).checked = on && !no; d("#sel_x_" + k).disabled = !!no; };
     tick2("colors", o.colors, spots < 2 && !r.places.some(p => p.own)); tick2("color_groups", o.color_groups, !r.color_groups.length); tick2("bins", o.bins);
     d("#sel_h_colors").innerHTML = spots > 1 ? r.places.map(p => `<b>${dot(p.color)}${esc(p.name)}</b>`).join(" ") : "One location, nothing to tell apart";
