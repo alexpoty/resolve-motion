@@ -90,7 +90,9 @@ def moved(paths: dict) -> None:
         for c in d["clips"]:
             for k in ("path", "media"):
                 c[k] = paths.get(c.get(k), c.get(k))
-        if d["clips"]:
+        if isinstance(d.get("seen"), dict):     # the user's own notes about a file
+            d["seen"] = {paths.get(k, k): v for k, v in d["seen"].items()}
+        if d["clips"] or d.get("seen"):
             save(d)
 
 
