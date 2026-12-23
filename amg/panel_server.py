@@ -25,6 +25,7 @@ from . import brand as bk
 from . import engines
 from . import footage
 from . import intake
+from . import naming
 from . import projects
 from . import resolve_bridge as rb
 from . import subtitle_styles as subst
@@ -724,7 +725,8 @@ class Handler(BaseHTTPRequestHandler):
                 folder = data.get("folder", "")
                 if folder and projects.exists_in(folder):
                     return self._json({"exists": True, "folder": folder})
-                p = switch_project(lambda: projects.create(folder, data.get("name", ""), data.get("client") or None))
+                p = switch_project(lambda: projects.create(folder, data.get("name", ""),
+                                                           data.get("client") or naming.suggest(folder)["card"]))
             elif what == "open":
                 p = switch_project(lambda: projects.open_folder(data["folder"]) if data.get("folder")
                                    else projects.open_project(data.get("id", "")))

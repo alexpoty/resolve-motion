@@ -97,6 +97,14 @@ def _norm(path: str) -> str:
     return os.path.abspath(os.path.expanduser(path)).rstrip(os.sep) or os.sep
 
 
+def video_root(folder: str) -> str:
+    """The user may pick 00_ADMIN (or Hub inside it) itself: the project is the folder around it."""
+    folder = _norm(folder)
+    if os.path.basename(folder) == "Hub" and ADMIN_RE.match(os.path.basename(os.path.dirname(folder))):
+        folder = os.path.dirname(folder)
+    return os.path.dirname(folder) if ADMIN_RE.match(os.path.basename(folder)) else folder
+
+
 def _same(a: str, b: str) -> bool:
     return os.path.realpath(a) == os.path.realpath(b)
 
@@ -187,14 +195,14 @@ def _legacy() -> list:
 
 # ------------------------------------------------------------------ actions
 def exists_in(folder: str) -> bool:
-    folder = _norm(folder)
+    folder = video_root(folder)
     return os.path.exists(_meta_file(folder)) or _is_legacy(folder)
 
 
 def _check_folder(folder: str) -> str:
     if not (folder or "").strip():
         raise ProjectError("Choose a folder for the project")
-    folder = _norm(folder)
+    folder = video_root(folder)
     if folder == os.sep or _same(folder, os.path.expanduser("~")) or _same(folder, rb.WORK_DIR):
         raise ProjectError("Choose a separate folder for this project")
     try:
@@ -259,7 +267,7 @@ def create(folder: str, name: str = "", client: str | None = None, look: str | N
 
 def open_folder(folder: str) -> dict:
     """Open the project stored in a folder (also after the folder was moved, and pre-0.0.10 ones)."""
-    folder = _norm(folder)
+    folder = video_root(folder)
     with _locked():
         meta = _read(_meta_file(folder), None)
         if meta is None:
