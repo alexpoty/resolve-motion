@@ -193,7 +193,7 @@ def _join(ps: list, ref: list) -> list:
         hit = [j for _, j in align(p["tokens"], ref)]
         span = (min(hit), max(hit)) if hit else (0, 0)
         last = takes[-1] if takes else None
-        if last and last[0][-1]["clip"] == p["clip"] and p["n"] == last[0][-1]["n"] + 1 and span[0] > last[1] \
+        if last and last[0][-1]["clip"] == p["clip"] and last[0][-1].get("part") == p.get("part") and p["n"] == last[0][-1]["n"] + 1 and span[0] > last[1] \
                 and p["words"][0]["start"] - last[0][-1]["words"][-1]["end"] < 3:
             last[0].append(p)
             last[1] = span[1]

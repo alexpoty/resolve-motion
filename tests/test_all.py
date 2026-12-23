@@ -1168,9 +1168,9 @@ def _selects_project(monkey):
     def append(infos):
         mp.infos = getattr(mp, "infos", []) + infos; row = p.tl.tracks["video"][0]
         for i in infos:
-            if not isinstance(i, dict): i = {"mediaPoolItem": i, "startFrame": 0, "endFrame": 249}     # a whole clip
+            if not isinstance(i, dict): i = {"mediaPoolItem": i, "startFrame": 0, "endFrame": 250}     # a whole clip
             a = row[-1].e if row else 86400
-            row.append(FakeItem("x", a, a + i["endFrame"] - i["startFrame"] + 1, i["mediaPoolItem"]))
+            row.append(FakeItem("x", a, a + i["endFrame"] - i["startFrame"], i["mediaPoolItem"]))
         return row[-len(infos):]
     mp.AppendToTimeline = append
     calls = []
@@ -1225,7 +1225,7 @@ def test_selects_from_bin_to_new_timeline():
         r = s.build("speech"); tl = p.tls[-1]
         assert r["timeline"] == "TL_A_ROLL_SELECTS" and r["clips"] == 2 and p.tl is tl and tl.sets["useCustomSettings"] == "1"
         t = next(t for t in on[0]["takes"] if t["id"] == on[0]["pick"]); i = mp.infos[0]
-        assert abs(i["startFrame"] / 25 - t["start"]) < .05 and abs((i["endFrame"] + 1) / 25 - t["end"]) < .05
+        assert abs(i["startFrame"] / 25 - t["start"]) < .05 and abs(i["endFrame"] / 25 - t["end"]) < .05
         assert s.build("speech")["timeline"] == "TL_A_ROLL_SELECTS_2" and s.build("broll")["timeline"] == "TL_B_ROLL_SELECTS"
         assert len(old.tracks["video"][0]) == before
         s.choose_locally(); assert sum(x["on"] for x in s.load()["lines"]) == 12 and s.load()["ai"] is None
@@ -1277,6 +1277,13 @@ def test_selects_sources_and_server():
         it2 = FakeItem("C2", 86500, 86550, src[1]); it2.GetLeftOffset = lambda: 150
         p.tl.tracks["video"][0][:] = [it, it2]
         c = s.collect("timeline"); assert len(c) == 1 and c[0]["ranges"] == [[2.0, 8.0]]
+        old = SelItem.GetClipProperty; monkey(SelItem, "GetClipProperty", lambda self, k: "50" if k == "FPS" else old(self, k))   # 50 fps file, 25 fps timeline
+        assert s.collect("timeline")[0]["ranges"] == [[1.0, 5.0]]; monkey(SelItem, "GetClipProperty", old)
+        # speech: nothing from outside the cut, and two parts of a clip are never joined into one take
+        w = [{"word": x, "start": i * .5, "end": i * .5 + .45} for i, x in enumerate("weak muscles cause most of the back pain that people feel".split())]
+        L = s._speech_lines([{"id": 0, "media": src[1].p, "duration": 20, "ranges": [[1.0, 2.6], [3.0, 5.0]], "_words": w, "_sound": {"db": [], "clip": []}}])
+        got = [(t["start"], t["end"], t["text"]) for l in L for t in l["takes"]]
+        assert sorted(x[2] for x in got) == ["back pain that people", "cause most of"] and all(any(a <= x[0] and x[1] <= b for a, b in ([1.0, 2.6], [3.0, 5.0])) for x in got)
         folder = os.path.dirname(src[0].p); open(os.path.join(folder, "._C1.mp4"), "w").close(); open(os.path.join(folder, "X.braw"), "w").close()
         assert [x["name"] for x in s.collect("folder", folder)] == ["B1.mp4", "C2.mp4", "C10.mp4", "X.braw"]
         mp.root.clips = []        # footage that is only on disk is imported when the timeline is made
