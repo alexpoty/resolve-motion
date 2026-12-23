@@ -24,8 +24,11 @@ from . import drafts
 from . import brand as bk
 from . import engines
 from . import footage
+from . import intake
+from . import naming
 from . import projects
 from . import resolve_bridge as rb
+from . import selects
 from . import subtitle_styles as subst
 from . import titles
 
@@ -39,7 +42,7 @@ VID_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 DEFAULT_SETTINGS = {"engine": "subscription", "model_subscription": "", "model_api": "claude-opus-5-5",
                     "effort": "medium", "api_key": "", "image_dirs": "",
                     "motion_engine": "hyperframes", "save_dir": "", "preview_first": True, "look": "clean", "quality": "pro",
-                    "ai": "on"}
+                    "ai": "on", "downloads_dir": "", "grab_site": ""}
 
 
 def load_settings() -> dict:
@@ -161,9 +164,16 @@ def save_thumb(video: str) -> None:
                     "-vf", "scale=320:-2", "-q:v", "4", out], check=True, timeout=60)
 
 
+POOL = threading.Lock()  # held while the Media Pool's open bin matters: background imports, building a timeline
+
+
+def resolve_busy() -> bool:
+    return bool(SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"] or selects.busy())
+
+
 def switch_project(change):
     """Run a function that changes which project is open, then load that project's client, look and chat."""
-    if SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"]:
+    if resolve_busy():
         raise projects.ProjectError("Motion is still working on the current project. Wait for it to finish or stop it.")
     p = change()
     p = projects.active()
@@ -264,12 +274,12 @@ def start_render_all():
 # answers while no project is open
 NEEDS_PROJECT = {"/api/proxy": {"proxy": None, "running": False, "error": None, "size": [1080, 1920], "fps": 30.0},
                  "/api/drafts": {"drafts": [], "render": {}, "editable": {}}, "/api/refs": {"refs": []},
-                 "/api/titles": {"project": False}, "/api/media": {"error": "no project"}, "/api/file": {"error": "no project"}}
-NO_PROJECT_POST = ("/api/titles", "/api/upload", "/api/chat", "/api/ref_", "/api/draft", "/api/proxy_render")
+                 "/api/titles": {"project": False}, "/api/selects": {"project": False}, "/api/media": {"error": "no project"}, "/api/file": {"error": "no project"}}
+NO_PROJECT_POST = ("/api/titles", "/api/selects", "/api/upload", "/api/chat", "/api/ref_", "/api/draft", "/api/proxy_render")
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ResolveMotion/0.0.13"
+    server_version = "ResolveMotion/0.0.14"
 
     def log_message(self, *a):  # quiet
         pass
@@ -303,7 +313,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         u = urlparse(self.path)
         if u.path in ("/", "/index.html"):
-            return self._static("index.html", "text/html; charset=utf-8")
+            return self._page()
+        m = re.fullmatch(r"/(tools|fonts)/([\w-][\w.-]*\.(?:js|woff2))", u.path)
+        if m:
+            f = os.path.join(UI_DIR, m[1], m[2])
+            if not os.path.isfile(f):
+                return self._json({"error": "not found"}, 404)
+            return self._file(f, "font/woff2" if f.endswith(".woff2") else "text/javascript; charset=utf-8")
         if u.path == "/api/ping":
             return self._json({"ok": True})
         if u.path == "/api/status":
@@ -392,6 +408,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(f, MIME.get(os.path.splitext(f)[1].lower(), "application/octet-stream"))
         if u.path == "/api/titles":
             return self._json(titles.state())
+        if u.path == "/api/files":
+            s = load_settings()
+            return self._json({**intake.state(), "downloads": s["downloads_dir"] or "~/Downloads", "site": s["grab_site"]})
+        if u.path == "/api/selects":
+            return self._json({**selects.state(), "claude": load_settings()["ai"] != "off"})
+        if u.path in ("/api/selects_thumb", "/api/selects_clip"):
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            try:
+                if u.path.endswith("thumb"):
+                    return self._file(selects.thumb(int(q["clip"]), float(q["t"])), "image/jpeg")
+                return self._ranged(selects.preview(int(q["clip"]), float(q["start"]), float(q["end"])), "video/mp4")
+            except (KeyError, ValueError, OSError, rb.ResolveError, subprocess.SubprocessError) as e:
+                return self._json({"error": str(e)}, 404)
         if u.path == "/api/drafts":
             try:
                 items = drafts.with_state()
@@ -425,6 +454,20 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/stream":
             return self._stream(parse_qs(u.query).get("job", [""])[0])
         self._json({"error": "not found"}, 404)
+
+    def _page(self):
+        """The hub window, with a script tag for every tool found in panel/tools."""
+        with open(os.path.join(UI_DIR, "index.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        folder = os.path.join(UI_DIR, "tools")
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".js")) if os.path.isdir(folder) else []
+        body = page.replace("<!--tools-->", "\n".join(f'<script src="/tools/{n}"></script>' for n in names)).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def _static(self, name, ctype):
         return self._file(os.path.join(UI_DIR, name), ctype)
@@ -584,8 +627,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if u.path.startswith("/api/project_"):
             return self._project(u.path[len("/api/project_"):], data)
+        if u.path.startswith("/api/files_"):
+            return self._json(*intake.handle(u.path[len("/api/files_"):], data, load_settings(), save_settings,
+                                             SESSION.busy or RENDER["running"] or selects.busy()))
         if u.path.startswith("/api/titles"):
             return self._titles(u.path[len("/api/titles"):].strip("_"), data)
+        if u.path.startswith("/api/selects_"):
+            return self._selects(u.path[len("/api/selects_"):], data)
         if u.path == "/api/drafts_look":
             look = data.get("look") if data.get("look") in ("clean", "trend", "reel") else "clean"
             save_settings({"look": look})
@@ -711,13 +759,69 @@ class Handler(BaseHTTPRequestHandler):
         except (KeyError, ValueError, TypeError, rb.ResolveError, OSError) as e:
             return self._json({"error": str(e)}, 400)
 
+    def _selects(self, what, data):
+        """Selects: all local except "meaning", which asks Claude once."""
+        try:
+            if what in ("find", "meaning", "topics", "tune", "build", "stage") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
+                return self._json({"error": "Motion is still working. Wait for it to finish."}, 409)
+            if what not in ("stop", "options", "targets") and selects.busy():
+                return self._json({"error": "Selects is still working. Wait for it to finish or stop it."}, 409)
+            if what == "find":
+                selects.set_options({k: data[k] for k in ("mode", "language", "model") if k in data})
+                selects.start(data.get("source", "project"), data.get("folder", ""), data.get("layout", "none"), data.get("groups"))
+            elif what == "plan":
+                return self._json(selects.plan(data.get("source", "project"), data.get("folder", "")))
+            elif what == "stop":
+                selects.stop()
+            elif what == "options":
+                selects.set_options(data)
+            elif what == "line":
+                if "to" in data:
+                    selects.move_line(int(data["id"]), int(data["to"]))
+                else:
+                    selects.set_line(int(data["id"]), data.get("on"), data.get("take"))
+            elif what == "piece":
+                selects.set_piece(int(data["clip"]), float(data["start"]), float(data["end"]), bool(data["on"]))
+            elif what == "name":
+                naming.set_short_name(str(data["short"]))
+            elif what == "stage":
+                with POOL:
+                    r = selects.next_stage(data.get("stage", ""), str(data.get("short") or ""))
+                return self._json(r)
+            elif what == "local":
+                selects.choose_locally()
+            elif what in ("meaning", "tune", "topics"):
+                s = load_settings()
+                if s["ai"] == "off":
+                    return self._json({"error": "Claude is switched off. The local choice keeps working."}, 409)
+                if what == "topics":
+                    selects.find_topics(s)
+                    return self._json({**selects.state(), "claude": True})
+                if what == "tune":
+                    selects.tune(str(data["text"]), s)
+                    return self._json({**selects.state(), "claude": True})
+                selects.set_options({k: data[k] for k in ("brief", "seconds") if k in data})
+                selects.choose_by_meaning(s)
+            elif what == "build":
+                with POOL:
+                    r = selects.build(data.get("what", ""), data.get("by", ""), bool(data.get("split")), data.get("into"))
+                return self._json(r)
+            elif what == "targets":
+                return self._json(selects.targets())
+            else:
+                return self._json({"error": "not found"}, 404)
+            return self._json({**selects.state(), "claude": load_settings()["ai"] != "off"})
+        except (KeyError, ValueError, TypeError, rb.ResolveError, OSError) as e:
+            return self._json({"error": str(e)}, 400)
+
     def _project(self, what, data):
         try:
             if what == "create":
                 folder = data.get("folder", "")
                 if folder and projects.exists_in(folder):
                     return self._json({"exists": True, "folder": folder})
-                p = switch_project(lambda: projects.create(folder, data.get("name", ""), data.get("client") or None))
+                p = switch_project(lambda: projects.create(folder, data.get("name", ""),
+                                                           data.get("client") or naming.suggest(folder)["card"]))
             elif what == "open":
                 p = switch_project(lambda: projects.open_folder(data["folder"]) if data.get("folder")
                                    else projects.open_project(data.get("id", "")))
@@ -764,6 +868,7 @@ def main():
     ap.add_argument("--port", type=int, default=PORT)
     a = ap.parse_args()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    intake.watch(resolve_busy, POOL)
     print(f"Resolve Motion panel on http://127.0.0.1:{a.port}")
     srv.serve_forever()
 
