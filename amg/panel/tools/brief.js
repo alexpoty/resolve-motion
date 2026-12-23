@@ -15,12 +15,12 @@
   .brief-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:18px 20px; } .brief-fields label { display:block; } .brief-fields span { display:block; margin-bottom:7px; font-weight:500; }
   .brief-ideas { display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:14px; } .brief-idea { background:#1e1e1e; border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:8px; }
   .brief-idea textarea, .brief-idea input:not([type=checkbox]) { background:#1e1e1e; border-radius:8px; padding:6px 8px; margin:0 -8px; width:calc(100% + 16px); min-height:0; resize:none; overflow:hidden; } .brief-idea textarea:hover, .brief-idea input:not([type=checkbox]):hover, .brief-idea textarea:focus, .brief-idea input:not([type=checkbox]):focus { background:#2a2a2a; }
-  .brief-idea input.t { font-weight:600; font-size:16px; } .brief-idea .brief-row { margin-top:auto; padding-top:6px; } .brief-idea .brief-row > :first-child { flex:1; }
+  .brief-idea input.t { font-weight:600; font-size:16px; } .brief-idea .brief-row { margin-top:auto; padding-top:6px; } .brief-idea > .brief-row > :first-child { margin-right:auto; } .brief-idea label { flex:none; }
   .brief-root input[type=checkbox] { width:18px; min-height:18px; height:18px; margin:0; accent-color:#ff7d4d; flex:none; }
   .brief-scripts { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:22px; } .brief-scripts .chip { max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .brief-title { font-size:24px !important; font-weight:600; letter-spacing:-.01em; background:none !important; padding:0 8px !important; margin-left:-8px; flex:1; min-width:220px; } .brief-title:hover, .brief-title:focus { background:#1e1e1e !important; }
   .brief-time { font-variant-numeric:tabular-nums; } .brief-time b { font-weight:600; font-size:16px; } .brief-long b { color:#ff7d4d; }
-  .brief-open { background:#1e1e1e; border-radius:14px; padding:14px; margin:0 0 20px; display:flex; flex-direction:column; gap:10px; } .brief-open p { margin:0; display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; align-items:center; }
+  .brief-open { background:#1e1e1e; border-radius:14px; padding:14px; margin:0 0 20px; display:flex; flex-direction:column; gap:10px; } .brief-open textarea { resize:none; overflow:hidden; background:#2a2a2a; } .brief-open p { margin:0; display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; align-items:center; }
   .brief-scene { display:grid; grid-template-columns:104px minmax(0,1.5fr) minmax(0,1fr); gap:10px 16px; padding:16px 0; border-top:1px solid #2a2a2a; } .brief-scene .n { display:flex; flex-direction:column; gap:6px; } .brief-scene .n input { font-weight:600; }
   .brief-col { display:flex; flex-direction:column; gap:8px; min-width:0; } .brief-say { font-size:16px !important; }
   .brief-shot { display:grid; grid-template-columns:38px minmax(0,1fr) 34px; gap:6px; } .brief-shot .more { grid-column:2; display:grid; grid-template-columns:96px minmax(0,1fr); gap:6px; }
@@ -37,7 +37,7 @@
 
   const STEPS = [["brief", "Brief"], ["ideas", "Ideas"], ["script", "Script"], ["shots", "Shots"], ["footage", "Footage"]];
   const STATES = { found: "Found", partly: "Partly", missing: "Missing", question: "Question", silent: "No words" };
-  const star = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" style="fill:#ff7d4d;stroke:none"><path d="M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z"/></svg>';
+  const star = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" style="fill:#ff7d4d;stroke:none;vertical-align:-2px"><path d="M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z"/></svg>';
   const ai = (what, label, more = "", title = "One request to Claude") => `<button class="btn needs-ai" data-ai="${what}" ${more} title="${title}">${star}${label}</button>`;
   const clock = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
   const many = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, plus = o => `<option value="">${o}</option>`;
@@ -133,7 +133,7 @@
       <div class="brief-head"><input class="brief-title" data-k="title" value="${esc(s.title)}" aria-label="Title of the script"><span id="brief_total">${timeText(s)}</span></div>
       <div class="brief-row" style="margin-bottom:18px"><button class="btn primary" data-do="save" data-as="pdf" data-id="${s.id}">Save PDF</button><button class="btn" data-do="save" data-as="docx" data-id="${s.id}">Word</button>${ai("script", "Rewrite")}<button class="btn" data-do="openings" aria-expanded="${openings}">Openings${s.hooks.length ? ` (${s.hooks.length})` : ""}</button>
         ${s.undo ? `<button class="btn" data-act="undo">Undo Claude's change</button>` : ""}<span style="flex:1"></span><button class="brief-x" data-act="up" aria-label="Earlier in the list"${s === S.scripts[0] ? " disabled" : ""}>←</button><button class="brief-x" data-act="down" aria-label="Later in the list"${s === S.scripts[S.scripts.length - 1] ? " disabled" : ""}>→</button><button class="brief-x" data-act="copy">Duplicate</button><button class="brief-x" data-act="delete">Delete</button></div>
-      ${openings ? `<div class="brief-open"><div class="brief-row"><h3 style="flex:1">Other ways to open it</h3>${ai("hooks", "5 more openings")}<select id="brief_kinds" style="width:auto" aria-label="Add an opening from a pattern">${plus("Add from a pattern…")}${S.hook_kinds.map(([k, x]) => `<option value="${esc(x)}">${esc(k)}: ${esc(x)}</option>`).join("")}</select></div>
+      ${openings ? `<div class="brief-open"><div class="brief-row"><h3 style="flex:1">Other ways to open it</h3>${ai("hooks", "5 more openings")}<select id="brief_kinds" style="width:210px" aria-label="Add an opening from a pattern">${plus("Add from a pattern…")}${S.hook_kinds.map(([k, x]) => `<option value="${esc(x)}">${esc(k)}: ${esc(x)}</option>`).join("")}</select></div>
         ${s.hooks.map((h, i) => `<p><textarea data-k="hook_${i}" data-hook="${i}" data-grow rows="1" aria-label="Opening ${i + 1}">${esc(h)}</textarea><button class="btn" data-usehook="${i}"${s.scenes[0]?.say === h ? " disabled" : ""}>${s.scenes[0]?.say === h ? "In use" : "Use"}</button><button class="brief-x" data-nohook="${i}" aria-label="Delete opening">✕</button></p>`).join("") || `<div class="brief-dim">Film several openings of one video and keep the best one.</div>`}</div>` : ""}
       ${s.scenes.map((sc, i) => { const a = t; t += secs(sc); return `<div class="brief-scene" data-scene="${i}"><div class="n"><input data-k="p_${sc.id}" data-s="part" list="brief_parts" value="${esc(sc.part)}" aria-label="Part"><span class="brief-dim brief-time" data-at="${i}">${clock(a)} to ${clock(t)}</span>${sc.say && !/^\s*(Q|В|П)\s*:/.test(sc.say) ? "" : `<input type="number" min="0" step="0.5" data-k="sec_${sc.id}" data-s="seconds" value="${sc.seconds || ""}" placeholder="3 s" aria-label="Length of this scene in seconds">`}</div>
         <div class="brief-col"><textarea class="brief-say" data-k="s_${sc.id}" data-s="say" data-grow rows="2" aria-label="Speech" placeholder="${esc(sc.hint || "What is said")}">${esc(sc.say)}</textarea><textarea data-k="x_${sc.id}" data-s="text" data-grow rows="1" aria-label="Text on screen" placeholder="Text on screen">${esc(sc.text)}</textarea></div>
@@ -189,7 +189,7 @@
   const saved = r => r.error || say(`Saved in ${r.folder}: ${r.file}`);
 
   Hub.tool({
-    id: "brief", label: "Brief", order: 5, timeline: false, placeholder: "Ideas about knee pain, or what to change in this script…",
+    id: "brief", label: "Brief", order: 5, timeline: false, placeholder: "Funnier, shorter…",
     icon: '<path d="M6 3h9l4 4v14H6z"/><path d="M9.5 11h6M9.5 15h6"/>',
     main(el) {
       M = document.createElement("div"); M.style.cssText = "height:100%"; el.append(M);
