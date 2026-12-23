@@ -1173,6 +1173,7 @@ def _selects_project(monkey):
             if not isinstance(i, dict): i = {"mediaPoolItem": i, "startFrame": 0, "endFrame": 250}     # a whole clip
             a = i.get("recordFrame", row[-1].e if row else 86400)
             row.append(FakeItem("x", a, a + i["endFrame"] - i["startFrame"], i["mediaPoolItem"]))
+            row[-1].GetLeftOffset = lambda x=i["startFrame"]: x
         return row[-len(infos):]
     mp.AppendToTimeline = append
     calls = []
@@ -1266,7 +1267,7 @@ def test_selects_from_bin_to_new_timeline():
         one = [{"name": n, "group": "x"} for n in ("C1.mp4", "DJI_2.mp4")]; s._group(one); assert [c["group"] for c in one] == ["C", "DJI"]
         # onto a timeline the user made: at the end, nothing moved, no repeats, a marker before the batch
         mine = mp.CreateEmptyTimeline("My cut"); mine.tracks["video"][0].append(FakeItem("own.mov", 86400, 86500)); have = list(mine.tracks["video"][0])
-        tg = s.targets(); assert "My cut" in [t["name"] for t in tg["timelines"]] and tg["new"]["broll"].endswith("B_ROLL_SELECTS_V4") and set(tg["last"]) == {"speech", "broll"}
+        tg = s.targets(); assert "My cut" in [t["name"] for t in tg["timelines"]] and tg["new"]["broll"] == "Patella_B_ROLL_SELECTS" and set(tg["last"]) == {"speech", "broll"}
         to = {"speech": mine.GetUniqueId()}; n = len(p.tls); r = s.build("speech", "none", into=to); row = mine.tracks["video"][0]
         assert r["timeline"] == "My cut" and len(p.tls) == n and row[:1] == have and row[1].s == 86500 and len(row) == 1 + r["clips"] and all(x.e == y.s for x, y in zip(row, row[1:]))
         assert [(m[0], m[1], m[2][:6]) for m in mine.marks if m[1] == "Blue"] == [(100, "Blue", "A_ROLL")] and s.targets()["last"]["speech"] == mine.GetUniqueId()
