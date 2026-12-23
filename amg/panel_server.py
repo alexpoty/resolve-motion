@@ -761,7 +761,7 @@ class Handler(BaseHTTPRequestHandler):
     def _selects(self, what, data):
         """Selects: all local except "meaning", which asks Claude once."""
         try:
-            if what in ("find", "meaning", "topics", "tune", "build", "stage") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
+            if what in ("find", "meaning", "topics", "tune", "places", "build", "stage") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
                 return self._json({"error": "Motion is still working. Wait for it to finish."}, 409)
             if what not in ("stop", "options", "targets") and selects.busy():
                 return self._json({"error": "Selects is still working. Wait for it to finish or stop it."}, 409)
@@ -781,6 +781,11 @@ class Handler(BaseHTTPRequestHandler):
                     selects.set_line(int(data["id"]), data.get("on"), data.get("take"))
             elif what == "piece":
                 selects.set_piece(int(data["clip"]), float(data["start"]), float(data["end"]), bool(data["on"]))
+            elif what == "place":
+                if "clips" in data:
+                    selects.move_clips([int(x) for x in data["clips"]], data.get("name"), data.get("cam"))
+                else:
+                    selects.set_place(int(data["id"]), data.get("name"), data.get("color"))
             elif what == "name":
                 naming.set_short_name(str(data["short"]))
             elif what == "stage":
@@ -789,10 +794,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(r)
             elif what == "local":
                 selects.choose_locally()
-            elif what in ("meaning", "tune", "topics"):
+            elif what in ("meaning", "tune", "topics", "places"):
                 s = load_settings()
                 if s["ai"] == "off":
                     return self._json({"error": "Claude is switched off. The local choice keeps working."}, 409)
+                if what == "places":
+                    selects.name_places(s)
+                    return self._json({**selects.state(), "claude": True})
                 if what == "topics":
                     selects.find_topics(s)
                     return self._json({**selects.state(), "claude": True})

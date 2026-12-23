@@ -266,12 +266,14 @@ def parse_stream_json(lines, engine=None) -> Iterator[dict]:
                    "text": ev.get("result") if ev.get("is_error") else None}
 
 
-def ask(prompt: str, settings: dict, stop=None) -> str:
-    """One question, one text answer: no tools, no project, no conversation. stop: threading.Event."""
+def ask(prompt: str, settings: dict, stop=None, images: list | None = None) -> str:
+    """One question, one text answer: no tools, no project, no conversation. stop: threading.Event.
+    images: files Claude looks at first."""
+    content = [*map(_img_block, images), {"type": "text", "text": prompt}] if images else prompt
     if settings.get("engine") == "api":
         import anthropic
         client = anthropic.Anthropic(api_key=settings["api_key"]) if settings.get("api_key") else anthropic.Anthropic()
-        with client.beta.messages.stream(model=settings["model_api"], max_tokens=32000, messages=[{"role": "user", "content": prompt}],
+        with client.beta.messages.stream(model=settings["model_api"], max_tokens=32000, messages=[{"role": "user", "content": content}],
                                          output_config={"effort": settings.get("effort") or "medium"},
                                          betas=["server-side-fallback-2026-07-01"], fallbacks="default") as st:
             for _ in st:
@@ -287,9 +289,13 @@ def ask(prompt: str, settings: dict, stop=None) -> str:
     cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
     if settings.get("model_subscription"):
         cmd += ["--model", settings["model_subscription"]]
+    text = prompt
+    if images:        # pictures only go in as a message, and then the answer comes as one JSON per line
+        cmd[cmd.index("json")] = "stream-json"
+        cmd += ["--input-format", "stream-json", "--verbose"]
+        text = json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                          cwd=tempfile.gettempdir())
-    text = prompt
     for _ in range(600):
         try:
             out, err = p.communicate(text, timeout=1)
@@ -305,7 +311,7 @@ def ask(prompt: str, settings: dict, stop=None) -> str:
         p.communicate()
         raise RuntimeError("Claude did not answer in 10 minutes. Try again.")
     try:
-        d = json.loads(out)
+        d = json.loads(next((x for x in reversed(out.splitlines()) if '"type":"result"' in x.replace(" ", "")), "")) if images else json.loads(out)
     except ValueError:
         raise RuntimeError((err or out or "").strip()[-300:] or f"claude exited {p.returncode}")
     if d.get("is_error") or not d.get("result"):
