@@ -175,8 +175,8 @@
   // The whole project checklist (amg/checklist.py): steps the hub can see tick themselves, the rest by a click
   function report(k) {
     if (!Hub.path) return;
-    const open = { selects: "selects", music: "files", graphics: "graphics", assembly: "", rough: "", final: "", grade: "", mix: "", review: "", export: "" };
-    Hub.path((k?.steps || []).map(x => ({ step: x.id, id: x.id in open ? open[x.id] : "files", label: x.title, done: x.done, note: x.info || (x.done ? "" : x.hint), group: x.group,
+    const open = { brief: "brief", script: "brief", filmed: "brief", selects: "selects", music: "files", graphics: "graphics", assembly: "", rough: "", final: "", grade: "", mix: "", review: "", export: "" };
+    Hub.path((k?.steps || []).map(x => ({ step: x.id, id: x.id in open ? open[x.id] : "files", label: x.title, done: x.done, note: x.info || (x.done ? "" : x.hint), group: x.group, optional: x.optional,
       ...(x.done && !x.by_hand ? {} : { toggle: async () => { await post("/api/files_check", { id: x.id, on: !x.by_hand }); await check(); } }) })));
   }
   async function check() { const s = await api("/api/files").catch(() => null); report(s && s.checklist); }

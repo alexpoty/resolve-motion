@@ -5,7 +5,7 @@ The tool appears in the bottom dock by itself; `index.html` does not need a chan
 
 ```js
 Hub.tool({
-  id: "selects", label: "Selects", order: 20,      // Files 10, Selects 20, Captions 30, Graphics 40, Music 50
+  id: "selects", label: "Selects", order: 20,      // Brief 5, Files 10, Selects 20, Captions 30, Graphics 40, Music 50
   icon: '<circle cx="6" cy="6" r="3"/>',           // inside of a 24x24 stroked svg
   placeholder: "Only steady close-ups…",           // prompt text in the dock
   timeline: false,                                 // hide the video timeline while the tool is open
