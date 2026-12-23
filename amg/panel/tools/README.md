@@ -22,6 +22,8 @@ Hub.tool({
   project checklist at the top. The first line that is not done is shown as the next step; `optional: true` never is.
   `toggle(done) {}` makes a line that a person ticks by hand; save the tick and call `Hub.steps` again.
 - `Hub.side("selects", false)` hides the right panel while there is nothing to show in it.
+- `Hub.path([...])` gives the whole checklist at once (files.js does it from amg/checklist.py); `Hub.steps` lines are then not
+  shown. Extra fields: `id` = the tool a click opens, `group` = heading, `toggle` = the tick can be set by hand.
 - `Hub.lanes.music = [{ t0, t1, label, color }]; drawTimeline();` shows a tool's clips as a lane on the timeline.
 - Shared classes: `.btn`, `.btn.primary`, `.chip` (`.on`), `.seg`, `.card`, `.hint`, `h2`, `h3`, inputs and range sliders.
   Colours are the CSS variables at the top of `index.html`. Prefix your own classes with the tool id.

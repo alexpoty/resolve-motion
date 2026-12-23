@@ -64,6 +64,8 @@
   #path { min-height:44px; padding:0 14px; } #path i { font-style:normal; color:var(--dim); font-weight:400; } body:not(.studio) #path { display:none; }
   #steps { display:none; position:fixed; top:60px; right:20px; width:340px; max-height:calc(100vh - 80px); overflow:auto; background:#262626; border-radius:18px; padding:8px; box-shadow:0 18px 40px rgba(0,0,0,.5); z-index:7; } #steps.on { display:block; }
   .step { width:100%; min-height:52px; display:flex; align-items:center; gap:12px; text-align:left; background:none; border:0; border-radius:12px; padding:8px 12px; } button.step:hover { background:#333; } .step b { display:block; font-weight:600; } .step > span { min-width:0; } .step .hint { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #steps h3 { margin:14px 12px 4px; color:var(--dim); font-size:13px; font-weight:500; } #steps h3:first-child { margin-top:8px; }
+  .step .tick:hover { box-shadow:inset 0 0 0 2px #fff; }
   .tick { width:22px; height:22px; border-radius:50%; flex:none; box-shadow:inset 0 0 0 2px #666; display:grid; place-items:center; } .tick svg { width:13px; height:13px; stroke-width:3.2; display:none; } .step.done .tick { background:var(--text); color:#141414; box-shadow:none; } .step.done .tick svg { display:block; } .step.done b { color:var(--dim); } .step.next .tick { box-shadow:inset 0 0 0 6px var(--acc); }
   .icon { background:none; border:0; width:44px; height:44px; border-radius:12px; display:grid; place-items:center; flex:none; }
   body:not(.studio) #home .chev, body:not(.studio) #prender, body:not(.studio) #brandchip { display:none; }
@@ -168,7 +170,7 @@
   #dropzone { position:fixed; inset:12px; background:rgba(20,20,20,.92); border:2px dashed var(--text); border-radius:22px; display:none; place-content:center; font-size:26px; font-weight:600; letter-spacing:-.02em; z-index:9; text-align:center; } #dropzone.on { display:grid; }
 
   @media (max-width:1180px) { #tabs button:not(.on) span { display:none; } #side { width:300px; } .composer { width:260px; } }
-  @media (max-width:800px) { .work { flex-direction:column; padding:0 12px 10px; } #side { width:auto; flex:none; height:42%; } .center { min-height:220px; } header { padding:0 8px; } .brandchip b, #phint { display:none; } .hero > .in { flex-direction:column; align-items:flex-start; } .hero, .plist { margin-left:12px; margin-right:12px; } .plist { padding-left:0; padding-right:0; } .composer { width:auto; flex:1; } .dock { width:100%; } }
+  @media (max-width:800px) { .work { flex-direction:column; padding:0 12px 10px; } #side { width:auto; flex:none; height:42%; } .center { min-height:220px; } header { padding:0 8px; } .brandchip, #phint, #path i { display:none; } #aichip { font-size:0; gap:0; padding:0 4px; } #prender, #path { padding:0 12px; } #path { min-width:0; flex:0 1 auto; overflow:hidden; } #home { flex:0 1 auto; } .hero > .in { flex-direction:column; align-items:flex-start; } .hero, .plist { margin-left:12px; margin-right:12px; } .plist { padding-left:0; padding-right:0; } .composer { width:auto; flex:1; } .dock { width:100%; } }
   @media (prefers-reduced-motion:reduce) { .spin { animation-duration:3s; } }
 </style>
 </head>
@@ -395,7 +397,9 @@ const Hub = {
   open: id => showTab(id),
   // a tool's lines in the project checklist: steps("files", [{ label: "Sort the files", done: true, note: "48 files" }])
   steps(id, list) { Hub.todo[id] = [].concat(list); drawSteps(); },
-  todo: {},
+  // the whole checklist from one tool (files.js does this); it replaces the short one the hub makes itself
+  path(list) { Hub.full = list; drawSteps(); },
+  todo: {}, full: [],
   send: text => send(text),
   // hide the right panel while a tool has nothing to show there
   side(id, on) { if (Hub.tools[id] && Hub.tools[id].bare !== !on) { Hub.tools[id].bare = !on; drawSide(); } },
@@ -407,6 +411,7 @@ const isCap = d => ["Styled", "Subtitles"].includes(d.template);
 function pathSteps() {
   const p = window._status?.project; if (!p) return [];
   const live = P.items.filter(d => d.state !== "removed"), caps = live.filter(isCap), gfx = live.length - caps.length, left = live.filter(d => d.state !== "rendered").length;
+  if (Hub.full.length) return Hub.full.map(s => s.step === "graphics" && live.length ? { ...s, done: s.done || !left, note: left ? `${left} not in Resolve yet` : "In Resolve" } : s);
   Hub.todo.captions = [{ label: "Make captions", done: caps.length > 0, note: caps.length ? "On the timeline" : "" }];
   Hub.todo.graphics = [{ label: "Add graphics", done: gfx > 0, note: gfx ? `${gfx} on the timeline` : "" }];
   const list = Object.values(Hub.tools).sort((a, b) => a.order - b.order).flatMap(t => (Hub.todo[t.id] || []).map(s => ({ ...s, id: t.id })));
@@ -416,12 +421,14 @@ function pathSteps() {
 function drawSteps() {
   const list = pathSteps(), next = list.find(s => !s.done && !s.optional); if (!list.length) return;
   $("#path").innerHTML = next ? `<i>${list.filter(s => s.done).length} of ${list.length}</i>${esc(next.label)}` : "All steps done"; $("#path").title = "Checklist of this project";
-  $("#steps").innerHTML = list.map(s => `<button class="step${s.done ? " done" : s === next ? " next" : ""}" data-id="${esc(s.id || "")}"><span class="tick">${svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>')}</span><span><b>${esc(s.label)}</b>${s.note ? `<span class="hint">${esc(s.note)}</span>` : ""}</span></button>`).join("");
+  const top = $("#steps").scrollTop;
+  $("#steps").innerHTML = list.map((s, i) => `${s.group && s.group !== list[i - 1]?.group ? `<h3>${esc(s.group)}</h3>` : ""}<button class="step${s.done ? " done" : s === next ? " next" : ""}" data-id="${esc(s.id || "")}"><span class="tick">${svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>')}</span><span><b>${esc(s.label)}</b>${s.note ? `<span class="hint" title="${esc(s.note)}">${esc(s.note)}</span>` : ""}</span></button>`).join("");
   $$("#steps .step").forEach((b, i) => b.onclick = e => {
     e.stopPropagation(); const s = list[i];
-    if (s.toggle) return s.toggle(!s.done);   // a step only a person can confirm: the click ticks it
+    if (s.toggle && (!s.id || e.target.closest(".tick"))) return s.toggle(!s.done);   // ticked by hand
     openSteps(false); if (s.id) showTab(s.id);
   });
+  $("#steps").scrollTop = top;
   $$("#tabs button").forEach(b => { const own = list.filter(x => x.id === b.dataset.tab); b.classList.toggle("done", own.length > 0 && own.every(x => x.done)); b.classList.toggle("next", own.includes(next)); });
 }
 const openSteps = on => { $("#steps").classList.toggle("on", on); $("#path").setAttribute("aria-expanded", on); };

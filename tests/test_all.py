@@ -175,7 +175,8 @@ class FakeProject:
     def SetCurrentTimeline(self, t): self.tl = self.mp.tl = t; return True
     def GetCurrentTimeline(self): return self.tl
     def GetMediaPool(self): return self.mp
-    def GetSetting(self, k): return {"timelineResolutionWidth": "1920", "timelineResolutionHeight": "1080"}.get(k, "25")
+    def GetSetting(self, k): return {"timelineResolutionWidth": "1920", "timelineResolutionHeight": "1080", **self.__dict__.get("settings", {})}.get(k, "25")
+    def SetSetting(self, k, v): self.__dict__.setdefault("settings", {})[k] = v; return True
 
 class FakeResolve:
     def __init__(self): self.p = FakeProject()

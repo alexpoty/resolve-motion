@@ -2,13 +2,13 @@
 (() => {
   let box, side, timer = 0, plan = null, note = "", made = false;
   const css = `
-    .files-page { max-width:760px; margin:0 auto; padding:24px 20px 110px; }
+    .files-page { max-width:860px; margin:0 auto; padding:24px 20px 110px; }
+    .files-page h2 { font-size:32px; letter-spacing:-.03em; }
     .files-steps { display:flex; gap:8px; flex-wrap:wrap; margin:16px 0; }
     .files-row { display:flex; gap:10px; align-items:center; padding:5px 0; }
     .files-row > span:first-child { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .files-row > .hint { max-width:55%; text-align:right; }
     .files-check { display:flex; gap:8px; align-items:center; margin:8px 0; } .files-check input { width:auto; }
-    [data-f=check] .step { min-height:40px; padding:4px 0; } .files-page h2 { font-size:32px; letter-spacing:-.03em; }
     .files-path { word-break:break-all; } .files-list { max-height:42vh; overflow:auto; }
     .files-chips { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; } .files-line { display:flex; gap:8px; align-items:center; margin:8px 0; }`;
   const files = (n, w = "file") => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -88,12 +88,7 @@
     steps.append(button("Change folder…", async () => { const p = await pick("Main folder of this video project", s.media); if (p) run("folder", { path: p }); }));
     if (s.undo) steps.append(button("Undo last sort", () => run("undo", {}, undone)));
     q(box, "state").textContent = !s.found ? (s.error || "Folder not found. Connect the disk or change the folder.") : s.auto_note || "";
-    const c = q(box, "check"); c.innerHTML = "";
-    if (s.found) [[s.structured, "Folder preset is in place", "Copy your folder preset into this folder"],
-      [s.bins_missing === 0, "Resolve has the same bins", s.bins_missing ? `${files(s.bins_missing, "bin")} missing in Resolve` : "Open this video's project in Resolve to check the bins"],
-      [s.sorted && !s.loose, "Everything is sorted", s.loose ? `${files(s.loose, "item")} to sort` : "Drop in the source files, in any order"],
-      [s.sorted && !s.waiting && !(s.failed || []).length, "Sorted files are in Resolve", s.waiting ? `${files(s.waiting)} waiting for Resolve` : (s.failed || []).length ? `${files(s.failed.length)} not taken by Resolve` : "Nothing imported yet"],
-    ].forEach(([ok, yes, no]) => { const d = document.createElement("div"); d.className = "step" + (ok ? " done" : ""); d.innerHTML = `<span class="tick"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><b>${esc(ok ? yes : no)}</b>`; c.append(d); });
+    drawSetup(s.checklist);
     q(box, "auto").checked = !!s.auto; q(box, "res").checked = !!s.to_resolve;
     const list = q(box, "list"); list.innerHTML = "";
     (s.failed || []).forEach(f => list.append(row(f.name, f.why, button("Try again", () => run("retry")))));
@@ -110,6 +105,32 @@
       : button("Change…", async () => { const p = await pick("Folder for: " + f.label, s.media); if (p) run("kind_folder", { kind: f.kind, path: p }); }))));
   }
 
+  // Timeline names and the cache, above the buttons. The checklist itself is drawn by the hub's shell.
+  function drawSetup(k) {
+    const c = q(box, "check"); if (c.contains(document.activeElement)) return;
+    c.innerHTML = "";
+    if (!k || !k.steps.length) return;
+    const line = document.createElement("div"); line.className = "files-line";
+    line.innerHTML = `<label for="files-short">Timeline names start with</label><input id="files-short" style="width:160px" value="${esc(k.short)}"><span class="hint">${esc(k.short)}_A_ROLL_SELECTS, ${esc(k.short)}_ROUGH_CUT</span>`;
+    line.querySelector("input").onchange = e => { const name = e.target.value; e.target.blur(); run("short", { name }, r => `New timelines will start with ${r.short}. Existing ones keep their names.`); };
+    c.append(line);
+    if (!k.steps.find(x => x.id === "cache").done) {
+      const l = document.createElement("div"); l.className = "files-line";
+      l.innerHTML = `<span style="flex:1">Resolve keeps its cache outside this project</span>`;
+      l.append(button("Keep cache in the project", () => run("cache", {}, () => "Resolve will keep this project's cache in the project folder. Old cache files stay where they were.")));
+      c.append(l);
+    }
+  }
+
+  // The whole project checklist (amg/checklist.py): steps the hub can see tick themselves, the rest by a click
+  function report(k) {
+    if (!Hub.path) return;
+    const open = { selects: "selects", music: "files", graphics: "graphics", assembly: "", rough: "", final: "", grade: "", mix: "", review: "", export: "" };
+    Hub.path((k?.steps || []).map(x => ({ step: x.id, id: x.id in open ? open[x.id] : "files", label: x.title, done: x.done, note: x.info || (x.done ? "" : x.hint), group: x.group,
+      ...(x.done && !x.by_hand ? {} : { toggle: async () => { await post("/api/files_check", { id: x.id, on: !x.by_hand }); await check(); } }) })));
+  }
+  async function check() { const s = await api("/api/files").catch(() => null); report(s && s.checklist); }
+
   function drawSide(s) {
     const g = s.grab, sites = q(side, "sites"), url = q(side, "url"); sites.innerHTML = "";
     g.sites.forEach(x => { const b = button(x.name, () => run("grab", { on: true, url: x.url })); b.className = "chip"; sites.append(b); });
@@ -121,21 +142,12 @@
     (s.caught || []).forEach(x => c.append(row(x.name, x.in_resolve ? `${x.folder}, in Resolve` : `${x.folder}, waiting for Resolve`)));
   }
 
-  // this tool's lines in the project checklist
-  function path(s) {
-    if (!s.project || !s.found) return Hub.steps("files", []);
-    Hub.steps("files", [
-      { label: "Set up Resolve bins", done: s.bins_missing === 0, note: s.bins_missing ? `${files(s.bins_missing, "bin")} missing` : s.bins_missing === 0 ? "Same as the folders" : "" },
-      { label: "Sort the files", done: !!s.sorted && !s.loose, note: s.loose ? `${files(s.loose, "item")} to sort` : "" }]);
-  }
-  const check = async () => { const s = box?.offsetParent ? null : await api("/api/files").catch(() => null); if (s) path(s); };
-
   async function load() {
     clearTimeout(timer);
     const s = await api("/api/files").catch(() => null);
-    if (s) path(s);
     if (s && box) drawMain(s);
     if (s && side) drawSide(s);
+    if (s) report(s.checklist);
     clearTimeout(timer); timer = setTimeout(load, 2500);
   }
 
