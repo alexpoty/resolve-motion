@@ -12,11 +12,14 @@ Hub.tool({
   main(el) {},   // fills the centre instead of the video, called once; leave out to keep the video
   side(el) {},   // right panel, 320px, called once; leave out for no panel
   show() {}, hide() {},   // each time the tool opens or closes
+  check() {},            // called every 15 s and when a project opens: report progress with Hub.steps()
   ask(text) {},  // text typed in the dock while the tool is open; leave out to send it to the Claude chat
 });
 ```
 
 - Globals: `$`, `api(path)`, `post(path, body)`, `esc(text)`, `window._status`, `Hub.open(id)`, `Hub.send(text)` (a Claude request).
+- `Hub.steps("selects", [{ label: "Pick the best takes", done: true, note: "2 timelines" }]);` puts the tool's lines in the
+  project checklist at the top. The first line that is not done is shown as the next step; `optional: true` never is.
 - `Hub.lanes.music = [{ t0, t1, label, color }]; drawTimeline();` shows a tool's clips as a lane on the timeline.
 - Shared classes: `.btn`, `.btn.primary`, `.chip` (`.on`), `.seg`, `.card`, `.hint`, `h2`, `h3`, inputs and range sliders.
   Colours are the CSS variables at the top of `index.html`. Prefix your own classes with the tool id.

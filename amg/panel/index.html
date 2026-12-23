@@ -24,7 +24,7 @@
   :focus-visible { outline:2px solid var(--text); outline-offset:2px; }
   svg { fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; width:18px; height:18px; flex:none; }
   h2 { margin:0; font-size:17px; font-weight:600; letter-spacing:-.01em; line-height:1.25; }
-  h3 { margin:26px 0 10px; font-size:15px; font-weight:600; letter-spacing:-.01em; } h3:first-child { margin-top:0; }
+  h3 { margin:26px 0 10px; font-size:15px; font-weight:600; letter-spacing:-.01em; } h3:first-child { margin-top:0; } .brands + h3 { margin-top:26px; }
   .hint { color:var(--dim); font-size:12.5px; font-weight:400; } .path { font-size:13px; word-break:break-all; }
   .row { display:flex; gap:8px; align-items:center; } .grow { flex:1; min-width:0; }
   ::-webkit-scrollbar { width:8px; height:8px; } ::-webkit-scrollbar-thumb { background:#3a3a3a; border-radius:8px; }
@@ -163,7 +163,7 @@
   .colors { display:grid; grid-template-columns:repeat(6, 1fr); gap:6px; text-align:center; } .colors input { -webkit-appearance:none; appearance:none; width:44px; height:44px; border-radius:50%; padding:0; border:2px solid #444; background:none; margin:0 auto; display:block; cursor:pointer; } .colors input::-webkit-color-swatch-wrapper { padding:0; } .colors input::-webkit-color-swatch { border:0; border-radius:50%; } .colors span { font-size:12.5px; color:var(--dim); display:block; margin-top:5px; }
   .fontrow { display:grid; grid-template-columns:1fr 130px; gap:6px; } .fontsample { font-size:24px; margin-top:8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } details { margin-top:22px; } summary { cursor:pointer; } .savebar { padding:24px 0 4px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
   .radio { display:grid; grid-template-columns:1fr 1fr; gap:8px; } .radio label { display:flex; gap:10px; background:var(--panel); border-radius:14px; padding:14px; cursor:pointer; } .radio label:has(input:checked) { box-shadow:0 0 0 2px var(--text); } .radio b { font-weight:600; }
-  .page input:not([type=range]):not([type=color]), .page select, .page .chip, .page .card, .page .btn:not(.primary) { background-color:var(--panel); } .page .chip.on { background:var(--text); } .tree { margin-top:8px; color:var(--dim); font-size:12.5px; line-height:1.7; font-weight:400; }
+  .page input:not([type=range]):not([type=color]), .page select, .page .chip, .page .card, .page .btn:not(.primary):not(.sure) { background-color:var(--panel); } .page .chip.on { background:var(--text); } .tree { margin-top:8px; color:var(--dim); font-size:12.5px; line-height:1.7; font-weight:400; }
   #dropzone { position:fixed; inset:12px; background:rgba(20,20,20,.92); border:2px dashed var(--text); border-radius:22px; display:none; place-content:center; font-size:26px; font-weight:600; letter-spacing:-.02em; z-index:9; text-align:center; } #dropzone.on { display:grid; }
 
   @media (max-width:1180px) { #tabs button:not(.on) span { display:none; } #side { width:300px; } .composer { width:260px; } }
@@ -392,9 +392,9 @@ const Hub = {
   tools: {}, lanes: {}, now: "",
   tool(t) { Hub.tools[t.id] = { order: 60, ...t }; drawTabs(); if (location.hash.slice(1) === t.id && window._status) showTab(t.id); },
   open: id => showTab(id),
-  // a tool's line in the project checklist: steps("files", { label: "Sort the footage", done: true, note: "48 files" })
-  steps(id, s) { Hub.todo[id] = { ...Hub.todo[id], ...s }; drawSteps(); },
-  todo: { captions: { label: "Make captions" }, graphics: { label: "Add graphics" } },
+  // a tool's lines in the project checklist: steps("files", [{ label: "Sort the files", done: true, note: "48 files" }])
+  steps(id, list) { Hub.todo[id] = [].concat(list); drawSteps(); },
+  todo: {},
   send: text => send(text),
 };
 Hub.tools.captions = { id: "captions", label: "Captions", order: 30, icon: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 14h5M15 14h2"/>', placeholder: "Bigger key words…" };
@@ -404,9 +404,9 @@ const isCap = d => ["Styled", "Subtitles"].includes(d.template);
 function pathSteps() {
   const p = window._status?.project; if (!p) return [];
   const live = P.items.filter(d => d.state !== "removed"), caps = live.filter(isCap), gfx = live.length - caps.length, left = live.filter(d => d.state !== "rendered").length;
-  Object.assign(Hub.todo.captions, { done: caps.length > 0, note: caps.length ? "On the timeline" : "" });
-  Object.assign(Hub.todo.graphics, { done: gfx > 0, note: gfx ? `${gfx} on the timeline` : "" });
-  const list = Object.values(Hub.tools).sort((a, b) => a.order - b.order).filter(t => Hub.todo[t.id]).map(t => ({ id: t.id, ...Hub.todo[t.id] }));
+  Hub.todo.captions = [{ label: "Make captions", done: caps.length > 0, note: caps.length ? "On the timeline" : "" }];
+  Hub.todo.graphics = [{ label: "Add graphics", done: gfx > 0, note: gfx ? `${gfx} on the timeline` : "" }];
+  const list = Object.values(Hub.tools).sort((a, b) => a.order - b.order).flatMap(t => (Hub.todo[t.id] || []).map(s => ({ ...s, id: t.id })));
   return [{ label: "Choose the project folder", done: !p.missing, note: (p.folder || "").split("/").pop() }, ...list,
     { label: "Send to Resolve", done: live.length > 0 && !left, note: left ? `${left} waiting` : "" }];
 }
@@ -415,7 +415,7 @@ function drawSteps() {
   $("#path").innerHTML = next ? `<i>${list.filter(s => s.done).length} of ${list.length}</i>${esc(next.label)}` : "All steps done"; $("#path").title = "Checklist of this project";
   $("#steps").innerHTML = list.map(s => `<button class="step${s.done ? " done" : s === next ? " next" : ""}" data-id="${esc(s.id || "")}"><span class="tick">${svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>')}</span><span><b>${esc(s.label)}</b>${s.note ? `<span class="hint">${esc(s.note)}</span>` : ""}</span></button>`).join("");
   $$("#steps .step").forEach(b => b.onclick = () => { openSteps(false); if (b.dataset.id) showTab(b.dataset.id); });
-  $$("#tabs button").forEach(b => { const s = list.find(x => x.id === b.dataset.tab); b.classList.toggle("done", !!s?.done); b.classList.toggle("next", !!s && s === next); });
+  $$("#tabs button").forEach(b => { const own = list.filter(x => x.id === b.dataset.tab); b.classList.toggle("done", own.length > 0 && own.every(x => x.done)); b.classList.toggle("next", own.includes(next)); });
 }
 const openSteps = on => { $("#steps").classList.toggle("on", on); $("#path").setAttribute("aria-expanded", on); };
 $("#path").onclick = e => { e.stopPropagation(); openSteps(!$("#steps").classList.contains("on")); };
@@ -556,7 +556,8 @@ async function enterProject(r) {
   if (r.error) return pmsg(r.error);
   closeForm(); pmsg(""); editing = null; selected.clear();
   Object.values(P.ov).forEach(o => o.el.remove()); P.ov = {}; P.items = []; P.sel = null; P.t = 0; P.video?.remove(); P.video = null; $("#pbg").style.display = ""; clearFilm();
-  await refresh(); await loadChat(); loadRefs(); loadDrafts(); showTab("graphics");
+  await refresh(); await loadChat(); loadRefs(); await loadDrafts(); await syncItems();
+  showTab(Hub.tools.files && !P.items.length ? "files" : "graphics");
 }
 async function loadChat() {
   $("#log").innerHTML = ""; $("#intro").style.display = "";
@@ -585,7 +586,7 @@ async function refresh() {
     window._status = s; drawTarget(s);
     const local = s.settings?.ai === "off"; document.body.classList.toggle("local", local);
     $("#aichip").textContent = local ? "Claude off" : "Claude"; $("#aichip").setAttribute("aria-pressed", !local); $("#aichip").title = local ? "Claude is off, everything runs on this Mac. Click to turn it on." : "Requests use your Claude limit. Click to turn Claude off.";
-    drawWhere();
+    drawWhere(); if (s.project) Object.values(Hub.tools).forEach(t => t.check?.());
     return s;
   } catch (e) { $("#dot").className = "dot bad"; $("#where").textContent = "The hub is not responding"; }
 }
