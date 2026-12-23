@@ -268,8 +268,10 @@ def make_bins() -> dict:
         raise IntakeError("This folder has no project structure yet. Copy your folder preset into it first.")
     if not _right_resolve_project(p):
         raise IntakeError("Another project is open in Resolve. Open this video's project there first.")
-    _bins["at"] = 0.0
-    return {"bins": rb.make_bins(tree, _plain)}
+    n = rb.make_bins(tree, _plain)
+    from . import checklist
+    _bins["at"] = checklist._facts["at"] = 0.0
+    return {"bins": n}
 
 
 _bins = {"at": 0.0, "key": None, "missing": None}
