@@ -425,14 +425,64 @@ def media_bin():
     return found
 
 
-def import_media(paths: list) -> list:
-    """Import files into the timeline's bin, leaving the bin the user has open as it was."""
+def _child_bin(folder, name: str, plain):
+    return next((x for x in (folder.GetSubFolderList() or []) if plain(x.GetName()) == plain(name)), None)
+
+
+def mirror_bin(parts: list, plain):
+    """Bin for a file kept in <video project>/<parts>: the user's bins mirror the folders on disk, so
+    02_AUDIO/MUSIC goes to the bin of that name, made when only its parent is there. plain() makes names
+    comparable. Without mirrored bins: the timeline's bin, or the top of the Media Pool."""
+    from . import projects
+    mp = project().GetMediaPool()
+    root = mp.GetRootFolder()
+    if parts:
+        for start in [root, *(root.GetSubFolderList() or [])]:
+            hit = _child_bin(start, parts[0], plain)
+            if hit:
+                for name in parts[1:]:
+                    hit = _child_bin(hit, name, plain) or mp.AddSubFolder(hit, name) or hit
+                return hit
+    return media_bin() if projects.target_state()["ok"] and project().GetCurrentTimeline() else root
+
+
+def make_bins(template: dict, plain) -> int:
+    """Bins {top: [inside, ...]} that are not in the Media Pool yet. Returns how many were made."""
+    mp = project().GetMediaPool()
+    root, made = mp.GetRootFolder(), 0
+    try:
+        before = mp.GetCurrentFolder()
+    except Exception:
+        before = None
+
+    def ensure(parent, name):
+        nonlocal made
+        hit = _child_bin(parent, name, plain)
+        if not hit:
+            hit = mp.AddSubFolder(parent, name)
+            if not hit:
+                raise ResolveError(f"Could not create the Media Pool bin \"{name}\"")
+            made += 1
+        return hit
+    try:
+        for top, subs in template.items():
+            t = ensure(root, top)
+            for s in subs:
+                ensure(t, s)
+    finally:
+        if before:
+            mp.SetCurrentFolder(before)
+    return made
+
+
+def import_media(paths: list, folder=None) -> list:
+    """Import files into a bin (default: the timeline's), leaving the bin the user has open as it was."""
     mp = project().GetMediaPool()
     try:
         before = mp.GetCurrentFolder()
     except Exception:
         before = None
-    mp.SetCurrentFolder(media_bin())
+    mp.SetCurrentFolder(folder or media_bin())
     try:
         items = mp.ImportMedia(list(paths)) or []
     finally:

@@ -275,7 +275,7 @@ def _repoint(folder: str, meta: dict, old: str, new: str) -> None:
         return v
     prev = os.path.join(folder, meta.get("previews") or "previews")
     for f in (os.path.join(prev, "drafts.json"), os.path.join(prev, "proxy", "proxy.json"),
-              os.path.join(folder, "references", "references.json")):
+              os.path.join(folder, "references", "references.json"), os.path.join(folder, META, "files.json")):
         d = _read(f, None)
         if d is not None:
             _write(f, fix(d))
@@ -320,6 +320,9 @@ def duplicate(pid: str, folder: str, name: str = "") -> dict:
                 d.pop("placed", None)
                 d.pop("removed", None)
             _write(dfile, ds)
+        files = _read(os.path.join(src, META, "files.json"), {})
+        if files:  # same media folder; what was sorted and caught belongs to the original
+            _write(os.path.join(folder, META, "files.json"), {k: files[k] for k in ("media", "folders", "to_resolve") if k in files})
         _write(_meta_file(folder), new)
         _register(new, folder)
     rb.project_paths()
