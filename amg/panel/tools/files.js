@@ -2,13 +2,14 @@
 (() => {
   let box, side, timer = 0, plan = null, note = "", made = false;
   const css = `
-    .files-page { max-width:760px; margin:0 auto; padding:24px 20px; }
+    .files-page { max-width:860px; margin:0 auto; padding:24px 20px; }
     .files-steps { display:flex; gap:8px; flex-wrap:wrap; margin:16px 0; }
     .files-row { display:flex; gap:10px; align-items:center; padding:5px 0; }
     .files-row > span:first-child { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .files-row > .hint { max-width:55%; text-align:right; }
     .files-check { display:flex; gap:8px; align-items:center; margin:8px 0; } .files-check input { width:auto; }
-    [data-f=check] .files-row { color:var(--dim); } [data-f=check] .files-ok { color:var(--text); }
+    .files-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:4px 24px; }
+    .files-grid .files-check { color:var(--text); align-items:flex-start; } .files-grid .files-ok { color:var(--dim); } .files-grid input { margin-top:3px; }
     .files-path { word-break:break-all; } .files-list { max-height:42vh; overflow:auto; }
     .files-chips { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; } .files-line { display:flex; gap:8px; align-items:center; margin:8px 0; }`;
   const files = (n, w = "file") => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -88,12 +89,7 @@
     steps.append(button("Change folder…", async () => { const p = await pick("Main folder of this video project", s.media); if (p) run("folder", { path: p }); }));
     if (s.undo) steps.append(button("Undo last sort", () => run("undo", {}, undone)));
     q(box, "state").textContent = !s.found ? (s.error || "Folder not found. Connect the disk or change the folder.") : s.auto_note || "";
-    const c = q(box, "check"); c.innerHTML = "";
-    if (s.found) [[s.structured, "Folder preset is in place", "Copy your folder preset into this folder"],
-      [s.bins_missing === 0, "Resolve has the same bins", s.bins_missing ? `${files(s.bins_missing, "bin")} missing in Resolve` : "Open this video's project in Resolve to check the bins"],
-      [s.sorted && !s.loose, "Everything is sorted", s.loose ? `${files(s.loose, "item")} to sort` : "Drop in the source files, in any order"],
-      [s.sorted && !s.waiting && !(s.failed || []).length, "Sorted files are in Resolve", s.waiting ? `${files(s.waiting)} waiting for Resolve` : (s.failed || []).length ? `${files(s.failed.length)} not taken by Resolve` : "Nothing imported yet"],
-    ].forEach(([ok, yes, no]) => { const d = document.createElement("div"); d.className = "files-row" + (ok ? " files-ok" : ""); d.innerHTML = `<span>${ok ? "✓" : "○"} ${esc(ok ? yes : no)}</span>`; c.append(d); });
+    drawChecklist(s.checklist);
     q(box, "auto").checked = !!s.auto; q(box, "res").checked = !!s.to_resolve;
     const list = q(box, "list"); list.innerHTML = "";
     (s.failed || []).forEach(f => list.append(row(f.name, f.why, button("Try again", () => run("retry")))));
@@ -108,6 +104,28 @@
     const kinds = q(box, "kinds"); kinds.innerHTML = "";
     (s.folders || []).forEach(f => kinds.append(row(f.label, f.folder, f.own ? button("Reset", () => run("kind_folder", { kind: f.kind }))
       : button("Change…", async () => { const p = await pick("Folder for: " + f.label, s.media); if (p) run("kind_folder", { kind: f.kind, path: p }); }))));
+  }
+
+  function drawChecklist(k) {
+    const c = q(box, "check"); if (c.contains(document.activeElement)) return;
+    c.innerHTML = "";
+    if (!k || !k.steps.length) return;
+    const line = document.createElement("div"); line.className = "files-line";
+    line.innerHTML = `<b style="flex:1">Checklist · ${k.done} of ${k.steps.length}</b><label class="hint" for="files-short">Timeline names</label><input id="files-short" style="width:150px" value="${esc(k.short)}"><span class="hint">_ROUGH_CUT</span>`;
+    line.querySelector("input").onchange = e => { const name = e.target.value; e.target.blur(); run("short", { name }, r => `New timelines will be named ${r.short}_SELECTS, ${r.short}_ROUGH_CUT and so on.`); };
+    c.append(line);
+    const grid = document.createElement("div"); grid.className = "files-grid"; c.append(grid);
+    [...new Set(k.steps.map(x => x.group))].forEach(g => {
+      const col = document.createElement("div"); col.innerHTML = `<h3>${esc(g)}</h3>`; grid.append(col);
+      k.steps.filter(x => x.group === g).forEach(x => {
+        const l = document.createElement("label"); l.className = "files-check" + (x.done ? " files-ok" : ""); l.title = x.hint;
+        const seen = x.done && !x.by_hand;
+        l.innerHTML = `<input type="checkbox" ${x.done ? "checked" : ""} ${seen ? "disabled" : ""}><span>${esc(x.title)}${x.info ? ` <span class="hint">${esc(x.info)}</span>` : ""}</span>`;
+        l.querySelector("input").onchange = e => { const on = e.target.checked; e.target.blur(); run("check", { id: x.id, on }); };
+        col.append(l);
+        if (x.id === "cache" && !x.done) col.append(button("Move cache here", () => run("cache", {}, () => "Resolve will keep this project's cache in the project folder. Old cache files stay where they were.")));
+      });
+    });
   }
 
   function drawSide(s) {

@@ -960,7 +960,8 @@ def state() -> dict:
         loose = len(_dropped(root)) if ok else 0
     except OSError as e:
         return {"project": p["name"], "media": root, "found": False, "error": e.strerror, "grab": grab}
-    return {"project": p["name"], "media": root, "found": ok, "chosen": bool(d["media"]), "structured": _structured(root),
+    from . import checklist
+    return {"checklist": checklist.state(), "project": p["name"], "media": root, "found": ok, "chosen": bool(d["media"]), "structured": _structured(root),
             "bins_missing": bins_missing(p, root) if ok else None, "sorted": bool(d["batches"]),
             "loose": loose, "auto": d["auto"], "auto_note": AUTO_NOTE["text"], "to_resolve": d["to_resolve"],
             "folders": [{"kind": k, "label": v[0], "folder": os.path.relpath(target_for(k, root, d, tree), root),
@@ -975,6 +976,7 @@ def handle(what: str, data: dict, settings: dict, save_settings, busy: bool) -> 
     """POST /api/files_<what>: (answer, http code)."""
     if what in ("plan", "sort", "undo") and busy:
         return {"error": "Motion is still working. Wait for it to finish."}, 409
+    from . import checklist, naming
     out = {}
     try:
         if what == "plan":
@@ -985,6 +987,13 @@ def handle(what: str, data: dict, settings: dict, save_settings, busy: bool) -> 
             out = undo()
         elif what == "bins":
             out = make_bins()
+        elif what == "check":  # {id, on}
+            checklist.tick(data.get("id", ""), bool(data.get("on")))
+        elif what == "cache":
+            out = checklist.use_project_cache()
+        elif what == "short":  # {name}: short project name for timelines
+            _open_project()
+            out = {"short": naming.set_short_name(data.get("name", ""))}
         elif what == "folder":  # {path} = change, {} = found automatically
             set_media(data.get("path"))
         elif what == "kind_folder":

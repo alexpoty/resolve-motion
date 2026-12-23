@@ -171,3 +171,36 @@ def test_routes():
     assert h("bins")[1] == 200 and h("plan")[1] == 200 and h("sort", busy=True)[1] == 409 and h("nope")[1] == 404
     assert h("grab", {"on": True, "url": "file:///etc"})[1] == 400 and h("grab", {"on": True, "url": "artlist.io"})[1] == 200
     assert saved["grab_site"] == "https://artlist.io" and it.GRAB["on"] and h("grab", {})[1] == 200 and not it.GRAB["on"]
+
+
+def test_checklist_ticks_itself_and_by_hand():
+    from amg import checklist as ck
+    root, mp = setup()
+    look = lambda: (ck._facts.update(at=0), {s["id"]: s["done"] for s in ck.state()["steps"]})[1]
+    s = look()
+    assert s["folder"] and s["project"] and s["bins"] and not (s["cache"] or s["sorted"] or s["selects"] or s["music"] or s["export"])
+    ck.tick("color", True); sound(f"{root}/song.wav", 60); it.sort_now(); it.import_tick()
+    ck.use_project_cache(); put(root, "07_EXPORTS", "SOCIAL", "reel.mp4")
+    rb.timeline().name = "Hibbs_SELECTS_A_ROLL"
+    s = look()
+    assert s["color"] and s["sorted"] and s["imported"] and s["cache"] and s["music"] and s["export"] and s["selects"] and not s["final"]
+    assert rb.project().settings[ck.CACHE_KEY].startswith(f"{root}/00_ADMIN/Hub/")
+    good = rb._resolve; rb._resolve = FakeResolve(); rb._resolve.p.name = "Other"
+    assert look()["selects"]  # another project is open: what was seen stays
+    rb._resolve = good; ck.tick("color", False); rb.timeline().name = "x"
+    assert not look()["color"] and not look()["selects"]
+    rb.project().SetSetting = lambda k, v: False; rb.project().settings.clear()
+    try: ck.use_project_cache(); assert False
+    except it.IntakeError as e: assert "by hand" in str(e)
+
+
+def test_short_timeline_names():
+    from amg import naming as nm
+    for a, b in {"[46]_BrandonHibbs_EliteHP_2026": "BrandonHibbs", "08-01-2027-Patella tendon rehab": "Patella", "08.01.2027, Patel": "Patel", "14-01-2027": "Project",
+                 "#46_ BrandonHibbs": "BrandonHibbs", "Ролик 3": "Ролик_3"}.items():
+        assert nm.shorten(a) == b, (a, nm.shorten(a))
+    root, _ = setup(); nm.set_short_name("Patel")
+    assert nm.timeline_name("SELECTS", "A-roll", "fx3") == "Patel_A_ROLL_SELECTS_FX3"
+    rb.timeline().name = "Patel_ROUGH_CUT"
+    assert nm.timeline_name("ROUGH_CUT") == "Patel_ROUGH_CUT_V2"
+    assert [nm.stage_of(x) for x in ("Patel final cut v3", "TL_A_ROLL_SELECTS", "TL_fx3_RAW", "Drawing")] == ["FINAL_CUT", "SELECTS", "RAW", None]
