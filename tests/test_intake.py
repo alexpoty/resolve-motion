@@ -1,5 +1,6 @@
 """Autosort and Grabber, on temporary folders and a fake Resolve."""
-import os, sys, tempfile, wave, zipfile
+import os, sys, tempfile, time, wave, zipfile
+import pytest
 sys.path.insert(0, os.path.dirname(__file__))
 from test_all import FakeResolve, FakeItem
 from amg import intake as it, projects, resolve_bridge as rb
@@ -215,3 +216,32 @@ def test_short_timeline_names():
     nm.set_short_name("Gym")
     assert nm.timeline_name("SELECTS", "B_ROLL") == "Gym_B_ROLL_SELECTS" and nm.video_name("Timeline 1") == nm.video_name("WorldGym_RAW") == "Gym"
     assert [nm.stage_of(x) for x in ("Patel final cut v3", "TL_A_ROLL_SELECTS", "TL_fx3_RAW", "Drawing")] == ["FINAL_CUT", "SELECTS", "RAW", None]
+
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # nap() ends the loop this way
+def test_background_import_waits_for_selects():
+    """The background loop leaves the Media Pool alone while a timeline is built or footage is searched."""
+    import threading
+    from amg import intake, panel_server as ps, selects
+    ran, saved = [], (intake.grab_tick, intake.auto_tick, intake.import_tick, intake.time.sleep)
+    done = threading.Event()
+
+    def nap(sec):  # ends the loop's thread when the test is over
+        if done.wait(0.01):
+            raise SystemExit
+    intake.time = type("T", (), {**{k: getattr(time, k) for k in ("time", "strftime", "localtime")}, "sleep": staticmethod(nap)})
+    intake.grab_tick, intake.auto_tick, intake.import_tick = (lambda n=n: ran.append(n) for n in ("grab", "auto", "import"))
+    try:
+        selects.JOB["running"] = True
+        assert ps.resolve_busy()
+        intake.watch(ps.resolve_busy, ps.POOL)
+        time.sleep(0.15); assert "grab" in ran and "import" not in ran and "auto" not in ran
+        with ps.POOL:
+            selects.JOB["running"] = False
+            time.sleep(0.15); assert "import" not in ran
+        time.sleep(0.15); assert "import" in ran
+    finally:
+        done.set(); selects.JOB["running"] = False; time.sleep(0.05)
+        intake.time = time
+        intake.grab_tick, intake.auto_tick, intake.import_tick = saved[:3]

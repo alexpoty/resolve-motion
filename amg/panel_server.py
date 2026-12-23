@@ -164,9 +164,16 @@ def save_thumb(video: str) -> None:
                     "-vf", "scale=320:-2", "-q:v", "4", out], check=True, timeout=60)
 
 
+POOL = threading.Lock()  # held while the Media Pool's open bin matters: background imports, building a timeline
+
+
+def resolve_busy() -> bool:
+    return bool(SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"] or selects.busy())
+
+
 def switch_project(change):
     """Run a function that changes which project is open, then load that project's client, look and chat."""
-    if SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"] or selects.busy():
+    if resolve_busy():
         raise projects.ProjectError("Motion is still working on the current project. Wait for it to finish or stop it.")
     p = change()
     p = projects.active()
@@ -622,7 +629,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._project(u.path[len("/api/project_"):], data)
         if u.path.startswith("/api/files_"):
             return self._json(*intake.handle(u.path[len("/api/files_"):], data, load_settings(), save_settings,
-                                             SESSION.busy or RENDER["running"]))
+                                             SESSION.busy or RENDER["running"] or selects.busy()))
         if u.path.startswith("/api/titles"):
             return self._titles(u.path[len("/api/titles"):].strip("_"), data)
         if u.path.startswith("/api/selects_"):
@@ -778,7 +785,9 @@ class Handler(BaseHTTPRequestHandler):
             elif what == "name":
                 naming.set_short_name(str(data["short"]))
             elif what == "stage":
-                return self._json(selects.next_stage(data.get("stage", ""), str(data.get("short") or "")))
+                with POOL:
+                    r = selects.next_stage(data.get("stage", ""), str(data.get("short") or ""))
+                return self._json(r)
             elif what == "local":
                 selects.choose_locally()
             elif what in ("meaning", "tune", "topics"):
@@ -794,7 +803,9 @@ class Handler(BaseHTTPRequestHandler):
                 selects.set_options({k: data[k] for k in ("brief", "seconds") if k in data})
                 selects.choose_by_meaning(s)
             elif what == "build":
-                return self._json(selects.build(data.get("what", ""), data.get("by", ""), bool(data.get("split")), data.get("into")))
+                with POOL:
+                    r = selects.build(data.get("what", ""), data.get("by", ""), bool(data.get("split")), data.get("into"))
+                return self._json(r)
             elif what == "targets":
                 return self._json(selects.targets())
             else:
@@ -857,7 +868,7 @@ def main():
     ap.add_argument("--port", type=int, default=PORT)
     a = ap.parse_args()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
-    intake.watch(lambda: SESSION.busy or RENDER["running"] or PROXY["running"] or titles.JOB["running"])
+    intake.watch(resolve_busy, POOL)
     print(f"Resolve Motion panel on http://127.0.0.1:{a.port}")
     srv.serve_forever()
 

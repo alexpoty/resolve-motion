@@ -1032,15 +1032,20 @@ def handle(what: str, data: dict, settings: dict, save_settings, busy: bool) -> 
     return out or {"ok": True}, 200
 
 
-def watch(busy) -> None:
-    """Background loop of the panel server. busy(): Motion is talking to Resolve right now."""
+def watch(busy, pool) -> None:
+    """Background loop of the panel server. busy(): the hub is talking to Resolve right now.
+    pool: lock shared with everything that builds timelines, so imports never change the bin under it."""
     def loop():
         while True:
             time.sleep(2)
             for step in (grab_tick, auto_tick, import_tick):
                 try:
-                    if step is grab_tick or not busy():
+                    if step is grab_tick:
                         step()
+                        continue
+                    with pool:
+                        if not busy():
+                            step()
                 except Exception as e:  # a broken disk or file must not stop the loop
                     print(f"intake: {step.__name__}: {type(e).__name__}: {e}", flush=True)
     threading.Thread(target=loop, daemon=True, name="intake").start()
