@@ -1256,6 +1256,8 @@ def test_selects_from_bin_to_new_timeline():
         pj.update(name="08-01-2027-Patella tendon rehab"); assert nm.timeline_name("RAW", "fx3") == "Patella_FX3_RAW" and s.state()["short"] == "Patella"
         nm.set_short_name(" Knee / rehab "); assert nm.timeline_name("ROUGH_CUT") == "Knee_rehab_ROUGH_CUT"; nm.set_short_name(""); assert nm.short_name() == "Patella"
         was = p.tl; was.DuplicateTimeline = lambda n: mp.CreateEmptyTimeline(n); r = s.next_stage("ASSEMBLY")
+        nm.set_short_name("WorldGym"); assert [nm.video_name(x) for x in ("08-01-2027-Patella tendon rehab", "Patella_ROUGH_CUT_V2", "WorldGym_A_ROLL_SELECTS", "Timeline 1")] == ["Patella", "Patella", "WorldGym", "WorldGym"]
+        assert nm.timeline_name("SELECTS", "B_ROLL") == "WorldGym_B_ROLL_SELECTS" and nm.timeline_name("FINAL_CUT", short="Knee pain") == "Knee_pain_FINAL_CUT"; nm.set_short_name("")
         assert r == {"timeline": "Patella_ASSEMBLY", "from": was.GetName()} and p.tl.GetName() == "Patella_ASSEMBLY" and where[-1] == "06_TIMELINES" and was in p.tls
         monkey(engines, "ask", lambda q, *a: '{"set": {"camera": "static", "steady": 90, "mode": "speech"}, "cannot": "close-ups"}')
         s.tune("only steady close-ups", {}); _run_selects(s); o = s.load()["options"]

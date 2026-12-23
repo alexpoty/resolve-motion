@@ -828,9 +828,9 @@ def _timelines_bin(root):
     return next((f for f in _all_bins(root) if re.match(r"^(?:\d+[_ -]*)?timelines$", f.GetName(), re.I)), None)
 
 
-def next_stage(stage: str) -> dict:
+def next_stage(stage: str, short: str = "") -> dict:
     """A copy of the open timeline under the name of the next stage (assembly, rough cut, final cut).
-    The open one stays as it is, so every stage can be returned to."""
+    The open one stays as it is, so every stage can be returned to. short: the video's name, found by itself when empty."""
     if stage not in naming.STAGES[3:]:
         raise ValueError("Unknown stage")
     p = rb.project()
@@ -839,7 +839,7 @@ def next_stage(stage: str) -> dict:
         raise rb.ResolveError("Open a timeline first")
     mp = p.GetMediaPool()
     before, home = mp.GetCurrentFolder(), _timelines_bin(mp.GetRootFolder())
-    name, was = naming.timeline_name(stage), tl.GetName()
+    name, was = naming.timeline_name(stage, short=short or naming.video_name(tl.GetName())), tl.GetName()
     try:
         if home:
             mp.SetCurrentFolder(home)

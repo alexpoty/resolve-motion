@@ -758,7 +758,7 @@ class Handler(BaseHTTPRequestHandler):
             elif what == "name":
                 naming.set_short_name(str(data["short"]))
             elif what == "stage":
-                return self._json(selects.next_stage(data.get("stage", "")))
+                return self._json(selects.next_stage(data.get("stage", ""), str(data.get("short") or "")))
             elif what == "local":
                 selects.choose_locally()
             elif what in ("meaning", "tune"):

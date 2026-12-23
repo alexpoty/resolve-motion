@@ -60,12 +60,21 @@ def timeline_names() -> list:
     return [t.GetName() for t in tls if t]
 
 
-def timeline_name(stage: str, part: str = "", extra: str = "") -> str:
-    """A free name for a new timeline."""
+def video_name(timeline: str) -> str:
+    """Short name of one video of the project, told by its timeline: "08-01-2027-Patella tendon rehab" and
+    Patella_ROUGH_CUT_V2 -> Patella. Timelines that hold the project's footage (RAW, SELECTS) -> the project's name."""
+    if stage_of(timeline) in ("RAW", "SELECTS"):
+        return short_name()
+    own = re.sub(r"(?i)[\s_-]+(?:main|assembly|rough[\s_-]?cut|final[\s_-]?cut)(?:[\s_-]*v?\d+)?$", "", timeline)
+    return short_name() if re.fullmatch(r"(?i)timeline[ _]?\d*", own.strip()) else shorten(own)
+
+
+def timeline_name(stage: str, part: str = "", extra: str = "", short: str = "") -> str:
+    """A free name for a new timeline. short: instead of the project's name, for one video of several."""
     if stage not in STAGES:
         raise ValueError(f"stage must be one of {', '.join(STAGES)}")
     part, extra = (re.sub(r"[^\w]+", "_", x or "").strip("_").upper() for x in (part, extra))
-    base = "_".join(x for x in (short_name(), part, stage, extra) if x)
+    base = "_".join(x for x in (re.sub(r"[^\w]+", "_", short).strip("_")[:40] or short_name(), part, stage, extra) if x)
     taken, name, n = {x.casefold() for x in timeline_names()}, base, 2
     while name.casefold() in taken:
         name, n = f"{base}_V{n}", n + 1
