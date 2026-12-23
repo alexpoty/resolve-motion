@@ -1190,12 +1190,14 @@ def _selects_project(monkey):
     mp.CreateEmptyTimeline = lambda n: (p.tls.append(NewTL(n)), p.tls[-1])[1]
     mp.DeleteTimelines = lambda ts: [p.tls.remove(t) for t in ts]
     def append(infos):
-        mp.infos = getattr(mp, "infos", []) + infos; row = p.tl.tracks["video"][0]
+        mp.infos = getattr(mp, "infos", []) + infos
         for i in infos:
+            row = p.tl.tracks["video"][(i.get("trackIndex", 1) if isinstance(i, dict) else 1) - 1]
             if not isinstance(i, dict): i = {"mediaPoolItem": i, "startFrame": 0, "endFrame": 250}     # a whole clip
             a = i.get("recordFrame", row[-1].e if row else 86400)
             row.append(FakeItem("x", a, a + i["endFrame"] - i["startFrame"], i["mediaPoolItem"]))
             row[-1].GetLeftOffset = lambda x=i["startFrame"]: x
+            assert not any(x.s < row[-1].e and row[-1].s < x.e for x in row[:-1]), "pieces overlap"
         return row[-len(infos):]
     mp.AppendToTimeline = append
     calls = []
@@ -1219,7 +1221,7 @@ def test_selects_from_bin_to_new_timeline():
     saved = []
     def monkey(o, k, v): saved.append((o, k, getattr(o, k))); setattr(o, k, v)
     try:
-        p, mp, calls = _selects_project(monkey); old = p.tl; before = len(old.tracks["video"][0])
+        p, mp, calls = _selects_project(monkey); old = p.tl; before = len(old.tracks["video"][0]); s.set_options({"above": False, "bins": False})
         assert s.start("bin"); _run_selects(s); st = s.state()
         assert [(c["name"], c["kind"]) for c in st["clips"]] == [("B1.mp4", "broll"), ("C2.mp4", "speech"), ("C10.mp4", "speech")]
         assert st["broll"][0]["picks"] and st["broll"][0]["curve"] and len(st["lines"]) == 12 and st["seconds"]["speech"] > 10
@@ -1313,6 +1315,106 @@ def test_selects_from_bin_to_new_timeline():
         except ValueError: pass
     finally:
         for o, k, v in reversed(saved): setattr(o, k, v)
+
+
+def test_selects_lie_above_the_rest_with_locations_cameras_and_bins():
+    from amg import engines, places as pl, selects as s
+    saved = []
+    def monkey(o, k, v): saved.append((o, k, getattr(o, k))); setattr(o, k, v)
+    red, green = ([[1.0] + [0.0] * 28], [[0.0] * 8 + [1.0] + [0.0] * 20])
+    try:
+        p, mp, _ = _selects_project(monkey); root = mp.root
+        class Group:
+            def __init__(self, n): self.n = n
+            def GetName(self): return self.n
+        p.groups = []; p.GetColorGroupsList = lambda: p.groups; p.AddColorGroup = lambda n: (p.groups.append(Group(n)), p.groups[-1])[1]
+        FakeItem.SetClipColor = lambda self, c: (setattr(self, "color", c if c in pl.COLORS else ""), True)[1]
+        FakeItem.GetClipColor = lambda self: getattr(self, "color", ""); FakeItem.AssignToColorGroup = lambda self, g: (setattr(self, "group", g.n), g in p.groups)[1]
+        add_bin = mp.AddSubFolder
+        def add(parent, n): f = add_bin(parent, n); mp.SetCurrentFolder(f); return f       # like Resolve, which opens a new bin
+        mp.AddSubFolder = add
+        sel = add(root, "03_SELECTS"); a, b = add(sel, "A_ROLL_SELECTS"), add(sel, "B_ROLL_SELECTS"); mp.SetCurrentFolder(root)
+        # one camera, one place: no groups, no colors, shot sizes straight in B_ROLL_SELECTS
+        monkey(pl, "look", lambda media, dur: red); s.start("bin"); _run_selects(s); st = s.state()
+        assert [x["name"] for x in st["places"]] == ["Location 1"] and st["color_groups"] == []
+        r = s.build("all"); clips = {c["name"]: c for c in s.load()["clips"]}
+        assert r["colors"] == 0 and r["color_groups"] == [] == p.groups and [f.n for f in b.subs] == ["WIDE", "MEDIUM", "CLOSE_UP", "DETAIL"] and not a.subs and not any(f.clips for f in b.subs)
+        assert mp.GetCurrentFolder() is root and r["bins"] == ["WIDE", "MEDIUM", "CLOSE_UP", "DETAIL"] and s.build("broll")["bins"] == []
+        # every clip lies there in full, once: chosen pieces on track 2, the rest under them
+        tl = next(t for t in p.tls if t.name == "Back_A_ROLL_SELECTS"); low, top = tl.tracks["video"]
+        assert len(top) == r["clips"] - sum(x["on"] for c in st["broll"] for x in c["picks"]) == sum(x["on"] for x in st["lines"])
+        row = sorted(low + top, key=lambda x: x.s); assert row[0].s == 86400 and all(x.e == y.s for x, y in zip(row, row[1:]))
+        for f, secs in (("C2.mp4", 20), ("C10.mp4", 60)):
+            mine = [x for x in row if x.mp.p.endswith("/" + f)]; at = 0
+            for x in mine: assert x.GetLeftOffset() == at; at += x.e - x.s
+            assert at == secs * 25
+        picks = {(t["clip"], int(t["start"] * 25 + 1e-6)) for l in st["lines"] for t in l["takes"] if t["id"] == l["pick"]}
+        assert {x.GetLeftOffset() for x in top} == {q for _, q in picks}
+        # a clip with nothing chosen is not thrown away either
+        for l in st["lines"]:
+            if clips["C2.mp4"]["id"] in [t["clip"] for t in l["takes"] if t["id"] == l["pick"]]: s.set_line(l["id"], on=False)
+        s.build("speech"); assert [x.e - x.s for x in p.tl.tracks["video"][0] if x.mp.p.endswith("C2.mp4")] == [500]
+        # onto a timeline of the user: after the end, a clip that is there does not come again
+        mine = mp.CreateEmptyTimeline("My cut"); own = FakeItem("own.mov", 86400, 86500); mine.tracks["video"][0].append(own); to = {"speech": mine.GetUniqueId()}
+        r = s.build("speech", into=to); assert r["clips"] and mine.tracks["video"][0][0] is own and (own.s, own.e) == (86400, 86500) and len(mine.tracks["video"]) == len(mine.tracks["audio"]) == 2
+        n = sum(map(len, mine.tracks["video"])); again = s.build("speech", into=to); assert again["clips"] == 0 and again["skipped"] == r["clips"] and sum(map(len, mine.tracks["video"])) == n
+        # two places and two cameras
+        for f in os.listdir(s._dir()):
+            if f.endswith(".json") and json.load(open(os.path.join(s._dir(), f))) == red: os.unlink(os.path.join(s._dir(), f))
+        monkey(pl, "look", lambda media, dur: green if "B1" in media else red); monkey(pl, "camera", lambda path: "FX3")
+        with s._lock: d = s.load(); d["seen"].clear(); d["places"].clear(); s.save(d)
+        for f in os.listdir(s._dir()):
+            if f.endswith(".json") and json.load(open(os.path.join(s._dir(), f))) == "": os.unlink(os.path.join(s._dir(), f))
+        s.start("bin"); _run_selects(s); st = s.state(); P = st["places"]
+        assert len(P) == 2 and P[0]["color"] != P[1]["color"] and {c["cam"] for c in st["clips"]} == {"FX3"} and st["color_groups"] == ["Location 1", "Location 2"]
+        ids = {c["name"]: c["id"] for c in st["clips"]}; where = {c["name"]: c["place"] for c in st["clips"]}
+        assert where["C2.mp4"] == where["C10.mp4"] != where["B1.mp4"]
+        s.set_place(where["B1.mp4"], "Gym", "Navy"); s.set_place(where["C2.mp4"], "Office"); s.move_clips([ids["C2.mp4"]], cam="iPhone")
+        assert set(s.state()["color_groups"]) == {"FX3 Gym", "iPhone Office", "FX3 Office"}
+        try: s.set_place(where["B1.mp4"], color="Red"); assert False
+        except ValueError: pass
+        s.set_options({"shots": "Wide, Wide ,, Detail / macro"}); mp.SetCurrentFolder(root); r = s.build("all")
+        assert set(r["color_groups"]) == {"FX3 Gym", "iPhone Office", "FX3 Office"} == {g.n for g in p.groups} and "warning" not in r
+        gym = next(f for f in b.subs if f.n == "GYM"); assert [f.n for f in gym.subs] == ["WIDE", "DETAIL_MACRO"] and not gym.clips and not a.subs
+        tl = next(t for t in reversed(p.tls) if "B_ROLL" in t.name); its = tl.tracks["video"][0] + tl.tracks["video"][1]
+        assert its and {x.color for x in its} == {"Navy"} and {x.group for x in its} == {"FX3 Gym"}
+        assert {x.group for x in p.tl.tracks["video"][0]} == {"iPhone Office", "FX3 Office"}; n = len(p.groups); s.build("all"); assert len(p.groups) == n
+        # his choices live through a new search; joining two names makes one place
+        s.start("bin"); _run_selects(s); assert {x["name"] for x in s.state()["places"]} == {"Office", "Gym"}
+        assert next(c["cam"] for c in s.state()["clips"] if c["name"] == "C2.mp4") == "iPhone"
+        asked = []
+        monkey(engines, "ask", lambda q, st, stop=None, images=None: (asked.append(images), json.dumps({"places": [{"name": "Studio", "clips": [1, 2]}, {"name": "Street", "clips": [3, 99]}]}))[1])
+        s.name_places({}); _run_selects(s); assert {x["name"] for x in s.state()["places"]} == {"Studio", "Street"} and os.path.getsize(asked[0][0]) > 1000
+        one, two = s.state()["places"]; s.set_place(two["id"], one["name"].lower()); assert len(s.state()["places"]) == 1
+        # Resolve without the calls: the timeline is made all the same, and it says so
+        s.move_clips([ids["B1.mp4"]], place="Roof"); p.AddColorGroup = lambda n: None; p.groups.clear(); r = s.build("broll"); assert r["clips"] and "Color page groups" in r["warning"]
+        # by location
+        assert s.state()["groups"]["places"] == 2 and s.build("broll", "place", True)["timelines"][0].startswith("Back_ROOF_B_ROLL_SELECTS")
+    finally:
+        for k in ("SetClipColor", "GetClipColor", "AssignToColorGroup"):
+            if k in FakeItem.__dict__: delattr(FakeItem, k)
+        for o, k, v in reversed(saved):
+            setattr(o, k, v)
+
+
+def test_places_and_cameras():
+    from amg import places as pl
+    from PIL import Image
+    rng = np.random.default_rng(2)
+    def room(base, k):       # frames of one room: same colors, other framing and light
+        return [pl._print(Image.fromarray(np.clip((np.array(base) + rng.normal(0, 14, (18, 32, 3))) * rng.uniform(.85, 1.1), 0, 255).astype(np.uint8))).tolist() for _ in range(k)]
+    gym, yard = (170, 60, 40), (60, 140, 60)
+    C = [{"look": room(b, 3), "at": None, "place": None} for b in (gym, yard, gym, yard, gym)]
+    assert pl.sort(C) == ["new0", "new1", "new0", "new1", "new0"]
+    C[1]["place"] = 7; assert pl.sort(C) == ["new0", 7, "new0", 7, "new0"]
+    C[2]["place"] = 9; assert pl.sort(C) == [9, 7, 9, 7, 9]                      # what is settled is never joined
+    C[0]["place"] = 7; assert pl.sort(C)[:3] == [7, 7, 9]                       # and the user's word beats the colors
+    assert pl.sort([]) == [] and len(set(pl.sort([{"look": []}, {"look": []}]))) == 2
+    assert len(pl.COLORS) == 16 and pl.free_color(set(pl.COLORS)) == ""
+    n = pl.from_names; assert [n("/v/01_VIDEO/fx3/C0012.MP4"), n("/v/B_ROLL/DJI_0003.MP4"), n("/v/GX010022.MP4"), n("/v/A_ROLL/C1.mp4"), n("/v/iphone 15/IMG_1.MOV")] == ["FX3", "DJI", "GoPro", "", "iPhone 15"]
+    f = _clip(os.path.join(tempfile.mkdtemp(), "C1.MP4"), 3, False); assert pl.camera(f) == ""
+    open(f, "ab").write(b'<NonRealTimeMeta><Device manufacturer="Sony" modelName="ILME-FX3" serialNo="1"/>'); assert pl.camera(f) == "FX3"
+    item = type("I", (), {"GetMetadata": lambda s, k: {"Camera Type": "ILCE-7M4", "Camera #": "B"}.get(k, "")})(); assert pl.from_resolve(item) == "A7M4 B" and pl.from_resolve(object()) == ""
 
 
 def test_selects_sources_and_server():

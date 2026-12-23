@@ -6,7 +6,9 @@ Speech clips  -> repeated takes of every line, the best one chosen (takes.py); C
                  meaning, from the text only.
 Other clips   -> the sharpest, best lit, steadiest pieces (picture.py), re-chosen instantly on every slider move.
 
-Everything except choose_by_meaning() and tune() runs on this Mac without AI. The user's files and timelines are never
+Where it was shot and with which camera (places.py) gives clip colors, groups on the Color page and empty bins.
+
+Everything except choose_by_meaning(), find_topics(), tune() and name_places() runs on this Mac without AI. The user's files and timelines are never
 changed. Kept with the project: previews/selects.json; measurements of every file: previews/selects/.
 """
 from __future__ import annotations
@@ -26,6 +28,7 @@ from statistics import median
 from . import footage
 from . import naming
 from . import picture
+from . import places as pl
 from . import projects
 from . import resolve_bridge as rb
 from . import takes as tk
@@ -35,13 +38,15 @@ RAW = {".braw", ".r3d", ".crm", ".ari", ".arx"}    # ffmpeg can't open these: a 
 # folders of the usual project structure (01_VIDEO/A_ROLL, B_ROLL ... 03_SELECTS/A_ROLL_SELECTS ...) that hold no raw footage
 NOT_RAW = re.compile(r"^(?:\d+[_ -]*)?(?:selects|graphics|vfx|timelines|exports|archive|admin)$", re.I)
 BROLL = re.compile(r"^(?:\d+[_ -]*)?b[_ -]?roll$", re.I)
-GROUPS = ("auto", "none", "day", "topic", "source")
+GROUPS = ("auto", "none", "day", "topic", "place", "source")
 MUCH = {"clips": 25, "pieces": 40, "seconds": 300}     # from here on one long run is hard to work with
 SOURCES = ("project", "bin", "selected", "timeline", "folder")
 LAYOUTS = ("none", "one", "each", "day")
 MODES = ("auto", "speech", "broll")
 OPTIONS = {**picture.OPTIONS, "mode": "auto", "language": "", "model": "small", "brief": "", "seconds": 0,
-           "group": "auto", "split": False, "only_new": True, "mark": True}     # adding to a timeline: skip what is there, a marker before every batch
+           "group": "auto", "split": False, "only_new": True, "mark": True,     # adding to a timeline: skip what is there, a marker before every batch
+           "above": True,         # selects on track 2, the rest of every clip under them on track 1
+           "colors": True, "color_groups": True, "bins": True, "shots": "Wide, Medium, Close-up, Detail"}
 JOB = {"running": False, "step": "", "done": 0, "total": 0, "error": None, "note": ""}
 _stop = threading.Event()
 _lock = threading.RLock()
@@ -76,7 +81,7 @@ def _write(path: str, obj) -> None:
 
 def load() -> dict:
     d = _read(_file(), {})
-    return {"clips": [], "lines": [], "off": [], "ai": None, "source": None, "raw": [], "targets": {}, "days": {}, "topics": [], **d, "options": {**OPTIONS, **d.get("options", {})}}
+    return {"clips": [], "lines": [], "off": [], "ai": None, "source": None, "raw": [], "targets": {}, "days": {}, "topics": [], "places": [], "seen": {}, **d, "options": {**OPTIONS, **d.get("options", {})}}
 
 
 def save(d: dict) -> None:
@@ -123,7 +128,7 @@ def _prop(item, key: str) -> str:
         return ""
 
 
-def _entry(item) -> dict | None:
+def _entry(item, camera: bool = False) -> dict | None:
     path = _prop(item, "File Path")
     ext = os.path.splitext(path)[1].lower()
     if ext not in VIDEO:
@@ -134,7 +139,7 @@ def _entry(item) -> dict | None:
         fps = float(_prop(item, "FPS").split()[0])
     except (IndexError, ValueError):
         fps = 0.0
-    return {"name": item.GetName(), "path": path, "uid": rb.uid(item), "media": media, "fps": fps}
+    return {"name": item.GetName(), "path": path, "uid": rb.uid(item), "media": media, "fps": fps, **({"cam": pl.from_resolve(item)} if camera else {})}
 
 
 def _bin_items(folder, name: str = ""):
@@ -174,7 +179,7 @@ def collect(source: str, folder: str = "", groups: list | None = None) -> list:
         items = [it for i in range(1, int(tl.GetTrackCount("video")) + 1) for it in tl.GetItemListInTrack("video", i) or [] if not rb._is_ours(it)]
         for it in sorted(items, key=lambda x: x.GetStart()):
             mpi = it.GetMediaPoolItem()
-            e = _entry(mpi) if mpi else None
+            e = _entry(mpi, True) if mpi else None
             if not e:
                 continue
             try:
@@ -204,7 +209,7 @@ def collect(source: str, folder: str = "", groups: list | None = None) -> list:
         pairs = [(i, "") for i in items] if items is not None else list(_bin_items(mp.GetRootFolder() if source == "project" else mp.GetCurrentFolder()))
         out, had = [], set()
         for it, where in pairs:
-            e = _entry(it)
+            e = _entry(it, True)
             if e and e["path"] not in had and not projects.RENDER_RE.match(os.path.basename(e["path"])):
                 had.add(e["path"])
                 out.append({**e, "broll": bool(BROLL.match(where)), "group": where})
@@ -459,6 +464,7 @@ def analyze(source: str, folder: str = "", layout: str = "none", groups: list | 
             raise
         except Exception:
             c["issue"] = "The picture can't be read"
+    _look_around(clips, keep)
     lines = _speech_lines(speech) if speech else []
     try:
         where = {"name": rb.project().GetName(), "uid": rb.uid(rb.project())}
@@ -466,10 +472,220 @@ def analyze(source: str, folder: str = "", layout: str = "none", groups: list | 
         where = None
     with _lock:
         d = load()
+        _settle(d, clips)
         d.update(clips=[{k: v for k, v in c.items() if not k.startswith("_")} for c in clips], lines=lines, off=[], ai=None, topics=[],
                  source={"kind": source, "folder": folder}, resolve=where, raw=raw or d["raw"])
         save(d)
     _rated.clear()       # a file may have been replaced under the same name
+
+
+# ------------------------------------------------------------------ locations and cameras
+def _look_around(clips: list, keep: list) -> None:
+    """The camera of every clip and the color print its location is told by."""
+    done = [0]
+
+    def one(ci):
+        c, info = ci
+        if _stop.is_set():
+            return
+        try:
+            c["_look"] = _cached(c, "look:v1", lambda: pl.look(c["media"], info["duration"]))
+        except Exception:
+            c["_look"] = []
+        done[0] += 1
+        JOB.update(step="Telling locations apart", done=done[0], total=len(keep))
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(one, keep))
+        for c, cam in zip(clips, pool.map(lambda c: c.get("cam") or _cached({"media": c["path"]}, "camera:v1", lambda: pl.camera(c["path"])), clips)):
+            c["cam"] = cam
+    if _stop.is_set():
+        raise InterruptedError
+
+
+def _when(clip: dict) -> float | None:
+    return time.mktime(time.strptime(clip["shot"], "%Y-%m-%dT%H:%M:%S")) if clip.get("shot") else None
+
+
+def _new_place(d: dict, name: str = "", used: set | None = None) -> dict:
+    n = max((x["id"] for x in d["places"]), default=0) + 1
+    names = {x["name"].casefold() for x in d["places"]}
+    k = next(k for k in range(1, 10000) if f"location {k}" not in names)
+    new = {"id": n, "name": name or f"Location {k}", "color": pl.free_color({x["color"] for x in d["places"] if used is None or x["id"] in used})}
+    d["places"].append(new)
+    return new
+
+
+def _settle(d: dict, clips: list) -> None:
+    """A location for every clip. What was settled before stays, also what the user changed; new clips join or start a new one."""
+    have, seen = {x["id"] for x in d["places"]}, d["seen"]
+    todo = [c for c in clips if not c.get("issue")]
+    old = [seen.get(c["path"], {}) for c in todo]
+    used = {o["place"] for o in old if o.get("place") in have}
+    new: dict = {}
+    for c, o, k in zip(todo, old, pl.sort([{"look": c.get("_look") or [], "at": _when(c), "place": o["place"] if o.get("place") in have else None} for c, o in zip(todo, old)])):
+        if isinstance(k, str):
+            if k not in new:
+                new[k] = _new_place(d, used=used)["id"]
+                used.add(new[k])
+            k = new[k]
+        c["place"], c["cam"] = k, o["cam"] if o.get("own_cam") else c.get("cam") or ""
+        seen[c["path"]] = {**o, "place": k, "cam": c["cam"]}
+
+
+def _here(d: dict) -> list:
+    """Locations the footage at hand was shot in, in order of their numbers."""
+    used = {c.get("place") for c in d["clips"] if not c.get("issue")}
+    return [x for x in d["places"] if x["id"] in used]
+
+
+def set_place(i: int, name: str | None = None, color: str | None = None) -> None:
+    """Rename or recolor a location. The name of another one joins the two."""
+    with _lock:
+        d = load()
+        me = next((x for x in d["places"] if x["id"] == i), None)
+        if not me:
+            raise ValueError("No such location")
+        if color is not None:
+            if color and color not in pl.COLORS:
+                raise ValueError("Resolve has no such clip color")
+            me.update(color=color, own=True)
+        name = re.sub(r"\s+", " ", name or "").strip()[:40]
+        if name:
+            other = next((x for x in _here(d) if x["id"] != i and x["name"].casefold() == name.casefold()), None)
+            if other:
+                for c in [*d["clips"], *d["seen"].values()]:
+                    if c.get("place") == i:
+                        c["place"] = other["id"]
+                d["places"].remove(me)
+            else:
+                me["name"] = name
+        save(d)
+
+
+def move_clips(ids: list, place: str | None = None, cam: str | None = None) -> None:
+    """Another location or camera for some clips, by name. A name that is new makes a new location."""
+    with _lock:
+        d = load()
+        rows = [c for c in d["clips"] if c["id"] in ids and not c.get("issue")]
+        if not rows:
+            raise ValueError("Choose some clips first")
+        place = re.sub(r"\s+", " ", place or "").strip()[:40]
+        if place:
+            to = next((x for x in _here(d) if x["name"].casefold() == place.casefold()), None) or _new_place(d, place, {x["id"] for x in _here(d)})
+        for c in rows:
+            if place:
+                c["place"] = to["id"]
+            if cam is not None:
+                c["cam"] = cam.strip()[:24]
+            d["seen"][c["path"]] = {**d["seen"].get(c["path"], {}), "place": c["place"], "cam": c["cam"], **({"own_cam": True} if cam is not None else {})}
+        save(d)
+
+
+def color_groups(d: dict) -> dict:
+    """{clip id: name of its group on the Color page}: a group for every camera in every location. Empty when all
+    was shot with one camera in one place. The name says only what differs."""
+    rows = [c for c in d["clips"] if not c.get("issue") and c.get("place")]
+    cams, spots = {c.get("cam") or "" for c in rows}, {c["place"] for c in rows}
+    if len(cams) < 2 and len(spots) < 2:
+        return {}
+    names = {x["id"]: x["name"] for x in d["places"]}
+    return {c["id"]: " ".join(x for x in ((c.get("cam") or "Other camera") if len(cams) > 1 else "", names[c["place"]] if len(spots) > 1 else "") if x) for c in rows}
+
+
+WHERE = """These contact sheets show a video shoot: one numbered frame from every clip, in shooting order.
+Say in which location each clip was shot. A location is a room or a spot outdoors that needs its own color correction.
+Close-ups belong to the location they were made in: compare background, light and neighbours in number. As few locations as is true.
+Names: 1-2 words in English, for example "Gym", "Office", "Street". Two rooms of one kind: "Office 1", "Office 2".
+Answer with JSON only: {"places": [{"name": "<location>", "clips": [<number>, ...]}, ...]}"""
+
+
+def _sheet_clips(d: dict) -> list:
+    """At most 160 clips: from every location some that are spread over the shoot."""
+    rows = [c for c in d["clips"] if not c.get("issue") and c.get("place")]
+    if len(rows) > 160:
+        out = []
+        for x in _here(d):
+            mine = [c for c in rows if c["place"] == x["id"]]
+            n = max(2, 160 * len(mine) // len(rows) - 1)
+            out += mine[::max(1, -(-len(mine) // n))]
+        rows = [c for c in rows if c in out]
+    return sorted(rows, key=lambda c: (_when(c) or 0, c["id"]))
+
+
+def _apply_places(d: dict, found: dict) -> None:
+    """found: {clip id: name}. Clips Claude did not see go where most of their location went. Colors stay with the
+    location that gave most clips."""
+    votes: dict = {}
+    rows = [c for c in d["clips"] if not c.get("issue") and c.get("place")]
+    for c in rows:
+        if c["id"] in found:
+            v = votes.setdefault(c["place"], {})
+            v[found[c["id"]]] = v.get(found[c["id"]], 0) + 1
+    name = {c["id"]: found.get(c["id"]) or max(votes[c["place"]], key=votes[c["place"]].get) for c in rows if c["id"] in found or c["place"] in votes}
+    share: dict = {}
+    for c in rows:
+        if c["id"] in name:
+            share[(name[c["id"]], c["place"])] = share.get((name[c["id"]], c["place"]), 0) + 1
+    ids: dict = {}
+    for (n, k), _ in sorted(share.items(), key=lambda x: -x[1]):
+        if n not in ids and k not in ids.values():
+            ids[n] = k
+    for x in d["places"]:
+        x["name"] = next((n for n, k in ids.items() if k == x["id"]), x["name"])
+    for n in dict.fromkeys(name.values()):
+        if n not in ids:
+            ids[n] = _new_place(d, n, {c["place"] for c in rows})["id"]
+    for c in rows:
+        if c["id"] in name:
+            c["place"] = ids[name[c["id"]]]
+            d["seen"][c["path"]] = {**d["seen"].get(c["path"], {}), "place": c["place"], "cam": c.get("cam", "")}
+
+
+def name_places(settings: dict) -> bool:
+    """Claude looks at one small frame of every clip and names the locations. One request per press."""
+    from PIL import Image
+    from . import engines
+    d = load()
+    rows = _sheet_clips(d)
+    if not rows:
+        raise rb.ResolveError("Find the footage first")
+
+    def work():
+        files, per = [], 40
+        for k in range(0, len(rows), per):
+            cells = []
+            for n, c in enumerate(rows[k:k + per], k + 1):
+                _step("Preparing pictures for Claude", n - 1, len(rows))
+                im = Image.new("RGB", (240, 160))
+                try:
+                    with Image.open(thumb(c["id"], c["duration"] / 2)) as t:
+                        t.thumbnail(im.size)
+                        im.paste(t, ((240 - t.width) // 2, (160 - t.height) // 2))
+                except (OSError, ValueError):
+                    pass
+                cells.append(footage._label(im, str(n)))
+            sheet = Image.new("RGB", (5 * 246, -(-len(cells) // 5) * 166), "white")
+            for i, im in enumerate(cells):
+                sheet.paste(im, (i % 5 * 246, i // 5 * 166))
+            files.append(os.path.join(_dir(), f"places_{k // per + 1}.jpg"))
+            sheet.save(files[-1], quality=84)
+        _step("Claude is looking at the locations", 0, 0)
+        answer = engines.ask(WHERE, settings, _stop, files)
+        if _stop.is_set():
+            raise InterruptedError
+        m = re.search(r"\{.*\}", answer, re.S)
+        try:
+            found = {rows[int(n) - 1]["id"]: str(x["name"]).strip()[:40] for x in json.loads(m.group(0))["places"] for n in x["clips"]
+                     if 0 < int(n) <= len(rows) and str(x["name"]).strip()}
+        except (AttributeError, KeyError, TypeError, ValueError):
+            found = {}
+        if not found:
+            raise rb.ResolveError("Claude's answer could not be read. Try again.")
+        with _lock:
+            now = load()
+            _apply_places(now, found)
+            save(now)
+    return _background(work)
 
 
 def busy() -> bool:
@@ -523,10 +739,12 @@ def set_options(new: dict) -> dict:
                 o[k] = v
             elif k == "group" and v in GROUPS:
                 o[k] = v
-            elif k in ("only_new", "mark", "split"):
+            elif k in ("only_new", "mark", "split", "above", "colors", "color_groups", "bins"):
                 o[k] = bool(v)
             elif k in ("language", "model"):
                 o[k] = str(v)
+            elif k == "shots":
+                o[k] = ", ".join(x for x in (re.sub(r"\s+", " ", x).strip()[:30] for x in str(v).split(",")[:12]) if x)
             elif k == "brief":
                 o[k] = str(v)[:2000]
         save(d)
@@ -606,7 +824,8 @@ def state() -> dict:
     d = load()
     pieces = _pieces(d) if not JOB["running"] else []
     return {"job": dict(JOB), "options": d["options"], "source": d["source"], "clips": [
-                {k: c.get(k) for k in ("id", "name", "kind", "duration", "issue", "group", "day")} for c in d["clips"]],
+                {k: c.get(k) for k in ("id", "name", "kind", "duration", "issue", "group", "day", "place", "cam")} for c in d["clips"]],
+            "places": _here(d), "colors": pl.COLORS, "color_groups": list(dict.fromkeys(color_groups(d).values())),
             "raw": d["raw"], "topics": d["topics"], "groups": _grouping(d, pieces), "short": naming.short_name(),
             "lines": d["lines"], "ai": d["ai"], "broll": pieces,
             "seconds": {"speech": round(sum(t["end"] - t["start"] for _, t in _chosen(d)), 1),
@@ -899,8 +1118,8 @@ def _shape(p) -> dict:
     return {k: str(v) for k, v in got.items() if v}
 
 
-def _timeline(p, name: str, home, setup: dict, clips: list):
-    """New timeline in the bin `home` with these clips one after another. Nothing is left behind if Resolve refuses."""
+def _timeline(p, name: str, home, setup: dict, fill):
+    """New timeline in the bin `home`; fill(timeline) puts the clips on it. Nothing is left behind if Resolve refuses."""
     mp, old = p.GetMediaPool(), p.GetCurrentTimeline()
     before = mp.GetCurrentFolder()
     try:       # a new timeline lands in the bin that is open
@@ -918,16 +1137,12 @@ def _timeline(p, name: str, home, setup: dict, clips: list):
             tl.SetSetting("useCustomSettings", "1")
             for k, v in setup.items():
                 tl.SetSetting(k, v)
-        placed = []
-        for k in range(0, len(clips), 50):
-            placed += mp.AppendToTimeline(clips[k:k + 50]) or []
-        if not placed:
-            raise rb.ResolveError("Resolve did not accept the clips")
+        fill(tl)
     except Exception:
         if old:
             p.SetCurrentTimeline(old)
         try:
-            mp.DeleteTimelines([tl])     # only the empty one made a moment ago
+            mp.DeleteTimelines([tl])     # only the one made a moment ago
         except Exception:
             pass
         raise
@@ -975,10 +1190,19 @@ def raw_timelines(clips: list, source: dict, layout: str) -> list:
         for c in clips:
             sets.setdefault(c["group"] if layout == "each" else _day_label(days, c["day"]), []).append(c)
     setup, out, first = _shape(p), [], None
+
+    def row_of(part):
+        def fill(_):
+            placed = []
+            for k in range(0, len(part), 50):
+                placed += p.GetMediaPool().AppendToTimeline(part[k:k + 50]) or []
+            if not placed:
+                raise rb.ResolveError("Resolve did not accept the clips")
+        return fill
     for g in sorted(sets, key=_natural):
         _step(f"Laying out {g or 'the footage'} in Resolve", len(out), len(sets))
         name = naming.timeline_name("RAW", re.sub(r"^\d+[_ -]+", "", g))
-        tl = _timeline(p, name, home, setup, [items[c["id"]] for c in sets[g]])
+        tl = _timeline(p, name, home, setup, row_of([items[c["id"]] for c in sets[g]]))
         first = first or tl
         out.append({"name": name, "clips": len(sets[g])})
     p.SetCurrentTimeline(first)
@@ -991,48 +1215,103 @@ def _grouping(d: dict, pieces: list) -> dict:
     clips = {c["id"]: c for c in d["clips"]}
     days = len({clips[x["clip"]].get("day") for x in used})
     much = len(d["clips"]) >= MUCH["clips"] or len(used) >= MUCH["pieces"] or sum(x["end"] - x["start"] for x in used) >= MUCH["seconds"]
-    auto = "none" if not much else "day" if days > 1 else "topic" if len(d["topics"]) > 1 else "none"
-    return {"auto": auto, "much": much, "days": days, "topics": len(d["topics"]), "sources": len({clips[x["clip"]].get("group") for x in used})}
+    auto = "none" if not much else "day" if days > 1 else "topic" if len(d["topics"]) > 1 else "place" if len({clips[x["clip"]].get("place") for x in used}) > 1 else "none"
+    return {"auto": auto, "much": much, "places": len({clips[x["clip"]].get("place") for x in used}), "days": days, "topics": len(d["topics"]), "sources": len({clips[x["clip"]].get("group") for x in used})}
 
 
 def _topic_near(d: dict, clip: dict) -> str:
     """B-roll has no words: it belongs to what was said around the time it was shot, within two hours."""
-    def when(c):
-        return time.mktime(time.strptime(c["shot"], "%Y-%m-%dT%H:%M:%S")) if c.get("shot") else None
+    when = _when
     clips, t = {c["id"]: c for c in d["clips"]}, when(clip)
     near = [(abs(when(c) - t), ln["topic"]) for ln, take in _chosen(d) if ln.get("topic") and (c := clips[take["clip"]]) and t is not None and when(c) is not None]
     best = min(near, default=None)
     return best[1] if best and best[0] <= 7200 else ""
 
 
-def _sections(d: dict, rows: list, by: str) -> list:
-    """[(name, note, rows)] in the order they go on the timeline. Order inside a section is kept."""
-    clips = {c["id"]: c for c in d["clips"]}
+def _key(d: dict, clip: dict, by: str, topic: str):
+    return {"none": "", "day": clip.get("day"), "source": clip.get("group"), "topic": topic, "place": clip.get("place")}[by] or ""
+
+
+def _in_order(d: dict, groups: dict, by: str) -> list:
+    """{key: rows} -> [(name, note, rows)] in the order they go on the timeline. What has no day or topic goes last."""
+    keys = list(groups) if by in ("topic", "none") else sorted(groups, key=lambda k: _natural(str(k)))
     if by == "none":
-        return [("", "", [x[:4] for x in rows])]
-    out: dict = {}
-    for x in rows:
-        c = clips[x[0]]
-        k = {"day": lambda: c.get("day") or "", "source": lambda: c.get("group") or "", "topic": lambda: x[4]}[by]()
-        out.setdefault(k, []).append(x[:4])
-    keys = list(out) if by == "topic" else sorted(out, key=_natural)
-    keys = [k for k in keys if k] + [k for k in keys if not k]        # what has no day or topic goes last
+        return [("", "", groups[k]) for k in keys]
+    keys = [k for k in keys if k] + [k for k in keys if not k]
     if by == "day":
-        return [(_day_label(d["days"], k), _dmy(k), out[k]) for k in keys]
-    return [(k or "Other", "", out[k]) for k in keys]
+        return [(_day_label(d["days"], k), _dmy(k), groups[k]) for k in keys]
+    names = {x["id"]: x["name"] for x in d["places"]} if by == "place" else {}
+    return [(names.get(k, k) or "Other", "", groups[k]) for k in keys]
 
 
-def _marks(tl, starts: list, rows: list, sections: list, note: str = "") -> None:
-    """Yellow: close calls. Blue: where a section begins. starts: the frame of every piece."""
-    zero, begins, n = int(tl.GetStartFrame()), {}, 0
+def _piece(clip: dict, first: int, last: int, track: int = 1, mark: tuple | None = None, topic: str = "") -> dict:
+    """Frames of the file, last = the first one that is NOT used."""
+    return {"clip": clip["id"], "first": first, "last": last, "track": track, "mark": mark, "topic": topic}
+
+
+def _frames(clip: dict, a: float, b: float) -> tuple:
+    f = clip["fps"]
+    first = int(math.floor(a * f + 1e-6))
+    return first, max(first + 1, min(int(math.ceil(b * f - 1e-6)), int(round(clip["duration"] * f))))
+
+
+def _sections(d: dict, rows: list, by: str) -> list:
+    """The chosen pieces alone, one after another. Order inside a section is kept."""
+    clips, out = {c["id"]: c for c in d["clips"]}, {}
+    for i, a, b, mark, topic in rows:
+        out.setdefault(_key(d, clips[i], by, topic), []).append(_piece(clips[i], *_frames(clips[i], a, b), mark=mark, topic=topic))
+    return _in_order(d, out, by)
+
+
+def _layers(d: dict, what: str, rows: list, by: str, items: dict) -> list:
+    """Every clip in full, cut at the chosen pieces: they lie on track 2, all the rest stays under them on track 1.
+    Clips with nothing chosen lie there whole. A clip that holds several topics goes where most of it belongs."""
+    out: dict = {}
+    for c in d["clips"]:
+        if c.get("issue") or c.get("kind") != what:
+            continue
+        mine = sorted((x for x in rows if x[0] == c["id"]), key=lambda x: x[1])
+        weight: dict = {}
+        for x in mine:
+            weight[x[4]] = weight.get(x[4], 0) + x[2] - x[1]
+        part = out.setdefault(_key(d, c, by, max(weight, key=weight.get) if weight else ""), [])
+        try:       # the sound of a file can be longer than its picture
+            total = int(_prop(items[c["id"]], "Frames"))
+        except ValueError:
+            total = 10 ** 9
+        for a, b in c.get("ranges") or [[0, c["duration"]]]:
+            at, end = _frames(c, a, b)
+            end = min(end, total)
+            for _, x, y, mark, topic in mine:
+                x, y = _frames(c, x, y)
+                x, y = max(x, at), min(y, end)
+                if y <= x:
+                    continue
+                if x > at:
+                    part.append(_piece(c, at, x))
+                part.append(_piece(c, x, y, 2, mark, topic))
+                at = y
+            if end > at:
+                part.append(_piece(c, at, end))
+    return _in_order(d, out, by)
+
+
+def _marks(tl, placed: list, sections: list) -> None:
+    """Yellow: close calls. Blue: where a section begins, and where a clip turns to another topic."""
+    zero, begins, n, topic = int(tl.GetStartFrame()), {}, 0, None
     for name, extra, part in sections:
-        begins[n] = (" ".join(x for x in (name, extra) if x), note or f"{len(part)} pieces")
+        begins[n] = (" ".join(x for x in (name, extra) if x), f"{sum(x['track'] == 2 for x in part) or len(part)} pieces")
         n += len(part)
-    for k, (at, x) in enumerate(zip(starts, rows)):
-        if k in begins:
-            tl.AddMarker(at - zero, "Blue", *begins[k], 1)
-        if x[3]:
-            tl.AddMarker(at - zero + (k in begins), "Yellow", x[3][0], x[3][1], 1)      # one marker per frame
+    for k, (at, x) in enumerate(placed):
+        blue = begins.get(k)
+        if x["track"] == 2 and x["topic"]:
+            if topic not in (None, x["topic"]) and not blue:
+                blue = (x["topic"], "Topic")
+            topic = x["topic"]
+        if blue:
+            tl.AddMarker(at - zero, "Blue", *blue, 1)
+        if x["mark"]:
+            tl.AddMarker(at - zero + bool(blue), "Yellow", *x["mark"], 1)      # one marker per frame
 
 
 def _timelines(p) -> list:
@@ -1065,39 +1344,152 @@ def _used(tl) -> dict:
     return out
 
 
-def _add_to(p, tl, sets: list, clips: dict, items: dict, o: dict) -> dict:
+def _shown(used: dict, clip: dict, a: float, b: float) -> bool:
+    """More than half of this piece is on the timeline already."""
+    rows, got, at = sorted(used.get(clip["path"], [])), 0.0, a
+    for x, y in rows:
+        x, y = max(x, at), min(y, b)
+        if y > x:
+            got, at = got + y - x, y
+    return got > 0.5 * (b - a)
+
+
+def _put(p, tl, sets: list, items: dict, at: int) -> list:
+    """Pieces one after another from frame `at` on, each on its own track. One by one: every piece starts where the
+    one before really ended, so nothing overlaps and no gap appears. -> [(frame, piece)]"""
+    mp, placed, rows = p.GetMediaPool(), [], [x for g in sets for x in g[2]]
+    if any(x["track"] == 2 for x in rows):
+        if int(tl.GetTrackCount("video")) < 2:
+            tl.AddTrack("video")
+        if int(tl.GetTrackCount("audio")) < 2:
+            try:
+                kind = tl.GetTrackSubType("audio", 1)
+            except Exception:
+                kind = ""
+            tl.AddTrack("audio", kind) if kind else tl.AddTrack("audio")
+    for n, x in enumerate(rows):
+        got = mp.AppendToTimeline([{"mediaPoolItem": items[x["clip"]], "startFrame": x["first"], "endFrame": x["last"], "recordFrame": at, "trackIndex": x["track"]}]) or []
+        if not got:
+            raise rb.ResolveError(f"{tl.GetName()}: Resolve placed {n} of {len(rows)} pieces. Is track {x['track']} locked?" if n else "Resolve did not accept the clips. Is the track locked?")
+        placed.append((at, x))
+        at = max(int(i.GetEnd()) for i in got)
+    return placed
+
+
+def _paint(p, tl, placed: list, d: dict) -> dict:
+    """Clip color of its location and group on the Color page for the pieces just placed. Clips that were there stay as they are."""
+    o, here = d["options"], _here(d)
+    place = {c["id"]: c.get("place") for c in d["clips"]}
+    color = {x["id"]: x["color"] for x in here if x["color"] and (len(here) > 1 or x.get("own"))} if o["colors"] else {}
+    groups = color_groups(d) if o["color_groups"] else {}
+    out, lost, have = {"colors": 0, "groups": [], "problems": [], "missing": 0}, 0, None
+    for track in sorted({x["track"] for _, x in placed}):
+        at = {int(i.GetStart()): i for i in tl.GetItemListInTrack("video", track) or []}
+        sound = {int(i.GetStart()): i for i in tl.GetItemListInTrack("audio", track) or []} if int(tl.GetTrackCount("audio")) >= track else {}
+        for start, x in placed:
+            if x["track"] != track:
+                continue
+            it = at.get(start)
+            if not it:
+                out["missing"] += 1
+                continue
+            c = color.get(place[x["clip"]])
+            if c:
+                try:
+                    it.SetClipColor(c)
+                    ok = it.GetClipColor() == c        # Resolve can say yes and change nothing
+                    if start in sound:
+                        sound[start].SetClipColor(c)
+                except Exception:
+                    ok = False
+                out["colors"] += ok
+                lost += not ok
+            g = groups.get(x["clip"])
+            if g and "groups_off" not in out:
+                try:
+                    if have is None:
+                        have = {y.GetName(): y for y in p.GetColorGroupsList() or []}
+                    if g not in have:
+                        have[g] = p.AddColorGroup(g)
+                    if not have[g] or not it.AssignToColorGroup(have[g]):
+                        raise RuntimeError
+                    if g not in out["groups"]:
+                        out["groups"].append(g)
+                except Exception:
+                    out["groups_off"] = True
+                    out["problems"].append("Resolve did not accept the Color page groups")
+    if lost:
+        out["problems"].append(f"{lost} pieces got no clip color")
+    if out["missing"]:
+        out["problems"].append(f"{tl.GetName()}: Resolve placed {len(placed) - out['missing']} of {len(placed)} pieces")
+    return out
+
+
+def _make_bins(p, d: dict) -> dict:
+    """Empty bins to drag selects into: B-roll by location and shot size, A-roll by topic. No clip is put in or moved."""
+    mp = p.GetMediaPool()
+    root, before, made = mp.GetRootFolder(), mp.GetCurrentFolder(), []
+
+    def tidy(x):
+        return re.sub(r"[^\w]+", "_", x).strip("_").upper()
+
+    def ensure(parent, name):
+        hit = next((f for f in parent.GetSubFolderList() or [] if tidy(f.GetName()) == tidy(name)), None)
+        if not hit:
+            hit = mp.AddSubFolder(parent, tidy(name))
+            if not hit:
+                raise rb.ResolveError(f"Resolve could not make the bin {tidy(name)}")
+            made.append(tidy(name))
+        return hit
+    speech, broll = _selects_bin(root, "speech"), _selects_bin(root, "broll")
+    if not speech and not broll:
+        return {"made": [], "note": "No SELECTS bin in the Media Pool, so no folders were made"}
+    try:
+        if speech:
+            for t in d["topics"]:
+                ensure(speech, t)
+        shot = {c.get("place") for c in d["clips"] if c.get("kind") == "broll" and not c.get("issue")}
+        if broll and shot:
+            sizes = [x.strip() for x in d["options"]["shots"].split(",") if x.strip()]
+            spots = [x["name"] for x in _here(d) if x["id"] in shot]
+            for home in ([ensure(broll, x) for x in spots] if len(_here(d)) > 1 else [broll]):
+                for x in sizes:
+                    ensure(home, x)
+    finally:
+        if before:       # Resolve opens every bin it makes
+            mp.SetCurrentFolder(before)
+    return {"made": made, "note": ""}
+
+
+def _add_to(p, tl, sets: list, d: dict, items: dict) -> dict:
     """Put pieces after everything that is on a timeline of the user. What is there is never moved, cut or removed."""
-    skipped = 0
+    skipped, o, clips = 0, d["options"], {c["id"]: c for c in d["clips"]}
     if o["only_new"]:
-        used = _used(tl)
-        fresh = [(g, note, [x for x in part if not any(min(x[2], b) - max(x[1], a) > 0.5 * (x[2] - x[1]) for a, b in used.get(clips[x[0]]["path"], []))])
+        used, old = _used(tl), set()
+        if o["above"]:       # a clip comes with all its pieces or not at all
+            for i in {x["clip"] for g in sets for x in g[2]}:
+                spans = clips[i].get("ranges") or [[0, clips[i]["duration"]]]
+                if all(_shown(used, clips[i], a, b) for a, b in spans):
+                    old.add(i)
+        fresh = [(g, note, [x for x in part if not (x["clip"] in old if o["above"] else _shown(used, clips[x["clip"]], x["first"] / clips[x["clip"]]["fps"], x["last"] / clips[x["clip"]]["fps"]))])
                  for g, note, part in sets]
-        skipped, sets = sum(len(g[2]) for g in sets) - sum(len(g[2]) for g in fresh), [g for g in fresh if g[2]]
+        skipped, sets = _taken(sets, o) - _taken(fresh, o), [g for g in fresh if g[2]]
     rows = [x for g in sets for x in g[2]]
     if not rows:
-        return {"added": 0, "skipped": skipped, "seconds": 0}
+        return {"sets": [], "skipped": skipped, "paint": None}
     if not p.SetCurrentTimeline(tl):
         raise rb.ResolveError(f"Resolve could not open {tl.GetName()}")
-    mp, starts = p.GetMediaPool(), []
-    at = max(int(tl.GetStartFrame()), int(tl.GetEndFrame()))
-    for n, (i, a, b, _) in enumerate(rows):       # one by one: each piece starts where the one before really ended
-        got = mp.AppendToTimeline([{**_cut(items[i], clips[i], a, b), "recordFrame": at, "trackIndex": 1}]) or []
-        if not got:
-            raise rb.ResolveError(f"{tl.GetName()}: Resolve placed {n} of {len(rows)} pieces. Is track 1 locked?")
-        starts.append(at)
-        at = max(int(x.GetEnd()) for x in got)
+    placed = _put(p, tl, sets, items, max(int(tl.GetStartFrame()), int(tl.GetEndFrame())))
+    marks = sets
     if len(sets) == 1 and not sets[0][0]:      # one batch without a name of its own: what was shot and when it came
-        names = dict.fromkeys(clips[x[0]].get("group") or "" for x in rows)
-        sets = [(", ".join(x for x in names if x) or "Selects", time.strftime("%d.%m.%Y"), rows)]
-    _marks(tl, starts, rows, sets if o["mark"] else [])
-    return {"added": len(rows), "skipped": skipped, "seconds": sum(x[2] - x[1] for x in rows)}
+        names = dict.fromkeys(clips[x["clip"]].get("group") or "" for x in rows)
+        marks = [(", ".join(x for x in names if x) or "Selects", time.strftime("%d.%m.%Y"), rows)]
+    _marks(tl, placed, marks if o["mark"] else [])
+    return {"sets": sets, "skipped": skipped, "paint": _paint(p, tl, placed, d)}
 
 
-def _cut(item, clip: dict, a: float, b: float) -> dict:
-    f = clip["fps"]
-    first = int(math.floor(a * f))
-    # endFrame is the first frame that is NOT used
-    return {"mediaPoolItem": item, "startFrame": first, "endFrame": max(first + 1, min(int(math.ceil(b * f)), int(round(clip["duration"] * f))))}
+def _taken(sets: list, o: dict) -> int:
+    return sum(x["track"] == 2 or not o["above"] for g in sets for x in g[2])
 
 
 def _remember(what: str, tl) -> None:
@@ -1109,66 +1501,87 @@ def _remember(what: str, tl) -> None:
 
 def build(what: str, by: str = "", split: bool = False, into: dict | None = None) -> dict:
     """New timeline with the chosen pieces: speech or broll, or "all" = one timeline for each of the two.
-    by: day, topic, source or none; empty = the saved choice. split: a timeline for every group, else marked
+    With the option "above" they lie on track 2 over the rest of the footage, else they stand alone in a row.
+    by: day, topic, place, source or none; empty = the saved choice. split: a timeline for every group, else marked
     sections on one. into: {"speech" or "broll": id of an existing timeline},
     the pieces are added to its end instead."""
     d = load()
+    o = d["options"]
+    todo = [what]
     if what == "all":
         todo = [k for k, any_on in (("broll", any(x["on"] for c in _pieces(d) for x in c["picks"])), ("speech", bool(_chosen(d)))) if any_on]
         if not todo:
             raise rb.ResolveError("Nothing is selected yet")
-        rs = [build(k, by, split, into) for k in todo][::-1]      # speech last, so it is the one left open
-        return {"timeline": rs[0]["timeline"], "timelines": [t for r in rs for t in r["timelines"]], "bin": ", ".join(r["bin"] for r in rs if r["bin"]) or None,
-                "sections": list(dict.fromkeys(x for r in rs for x in r["sections"])), "skipped": sum(r["skipped"] for r in rs), "clips": sum(r["clips"] for r in rs), "seconds": round(sum(r["seconds"] for r in rs), 1),
-                **({"warning": w} if (w := ". ".join(r["warning"] for r in rs if r.get("warning"))) else {})}
+    elif what not in ("speech", "broll"):
+        raise ValueError("speech or broll")
+    rs = [_build(d, k, by, split, (into or {}).get(k)) for k in todo][::-1]      # speech last, so it is the one left open
+    paints = [x for r in rs for x in r["paint"]]
+    problems = list(dict.fromkeys(x for q in paints for x in q["problems"]))
+    bins = {"made": [], "note": ""}
+    if o["bins"]:
+        try:
+            bins = _make_bins(rb.project(), d)
+        except rb.ResolveError as e:
+            problems.append(str(e))
+    every = [t for r in rs for t in r["timelines"]]
+    taken = [x for r in rs for g in r["sets"] for x in g[2] if x["track"] == 2 or not o["above"]]
+    clips = {c["id"]: c for c in d["clips"]}
+    out = {"timeline": every[0], "timelines": every, "bin": ", ".join(r["bin"] for r in rs if r["bin"]) or None,
+           "sections": list(dict.fromkeys(x for r in rs for x in r["sections"])), "skipped": sum(r["skipped"] for r in rs), "clips": len(taken),
+           "below": sum(len(g[2]) for r in rs for g in r["sets"]) - len(taken), "seconds": round(sum((x["last"] - x["first"]) / clips[x["clip"]]["fps"] for x in taken), 1),
+           "colors": sum(q["colors"] for q in paints), "color_groups": list(dict.fromkeys(g for q in paints for g in q["groups"])), "bins": bins["made"]}
+    if bins["note"]:
+        problems.append(bins["note"])
+    if problems:
+        out["warning"] = ". ".join(problems)
+    return out
+
+
+def _build(d: dict, what: str, by: str, split: bool, want: str | None) -> dict:
+    o = d["options"]
     if what == "speech":
         rows = [(t["clip"], t["start"], t["end"], (f"{len(ln['takes'])} takes, close call", t["text"][:200]) if ln.get("close") else None, ln.get("topic") or "") for ln, t in _chosen(d)]
-    elif what == "broll":
+    else:
         near = {c["id"]: _topic_near(d, c) for c in d["clips"]}
         rows = [(c["clip"], x["start"], x["end"], None, near[c["clip"]]) for c in _pieces(d) for x in c["picks"] if x["on"]]
-    else:
-        raise ValueError("speech or broll")
     if not rows:
         raise rb.ResolveError("Nothing is selected yet")
     p = rb.project()
-    clips = {c["id"]: c for c in d["clips"]}
-    items = _pool_items(d, [clips[i] for i in dict.fromkeys(x[0] for x in rows)])
-    by = by or d["options"]["group"]
+    used = {x[0] for x in rows}
+    items = _pool_items(d, [c for c in d["clips"] if c["id"] in used or o["above"] and c.get("kind") == what and not c.get("issue")])
+    by = by or o["group"]
     if by == "auto":
         by = _grouping(d, _pieces(d))["auto"]
     if by == "topic" and not d["topics"]:
         raise rb.ResolveError("Sort by meaning first")
-    sets = _sections(d, rows, by)
-    rows = [x for g in sets for x in g[2]]
-    want = (into or {}).get(what)
+    sets = _layers(d, what, rows, by, items) if o["above"] else _sections(d, rows, by)
+    names = [g[0] for g in sets] if len(sets) > 1 else []
     if want:
         tl = next((t for t in _timelines(p) if want == (rb.uid(t) or t.GetName())), None)
         if not tl:
             raise rb.ResolveError("The chosen timeline is no longer in this Resolve project")
-        r = _add_to(p, tl, sets, clips, items, d["options"])
+        r = _add_to(p, tl, sets, d, items)
         _remember(what, tl)
-        return {"timeline": tl.GetName(), "timelines": [tl.GetName()], "bin": None, "clips": r["added"], "sections": [g[0] for g in sets] if len(sets) > 1 else [], "skipped": r["skipped"], "seconds": round(r["seconds"], 1)}
+        return {"timelines": [tl.GetName()], "bin": None, "sets": r["sets"], "sections": names, "skipped": r["skipped"], "paint": [r["paint"]] if r["paint"] else []}
     home, setup = _selects_bin(p.GetMediaPool().GetRootFolder(), what), _shape(p)
     kind = "A_ROLL" if what == "speech" else "B_ROLL"
-    made, short = [], []
-    whole = [("", "", [x for g in sets for x in g[2]])]
-    for g, note, part in (sets if split else whole):
+    made, paints = [], []
+    for g, note, part in (sets if split else [("", "", [x for g in sets for x in g[2]])]):
         if by == "source":
             name = naming.timeline_name("SELECTS", kind, "" if re.sub(r"[\s-]+", "_", g).upper().endswith(kind) else g)
-        else:       # CityGym_DAY01_A_ROLL_SELECTS, CityGym_KNEE_EXERCISES_SELECTS
+        else:       # WorldGym_DAY01_A_ROLL_SELECTS, WorldGym_KNEE_EXERCISES_SELECTS
             name = naming.timeline_name("SELECTS", "_".join(x for x in (g, "" if by == "topic" and g and what == "speech" else kind) if x))
-        tl = _timeline(p, name, home, setup, [_cut(items[i], clips[i], a, b) for i, a, b, _ in part])
-        # Resolve returns video and sound items of a clip separately: places come from the video track
-        row = tl.GetItemListInTrack("video", 1) or []
-        if len(row) == len(part):
-            _marks(tl, [int(it.GetStart()) for it in row], part, sets if not split and len(sets) > 1 else [])
-        else:
-            short.append(f"{name}: Resolve placed {len(row)} of {len(part)} pieces")
+        placed: list = []
+        tl = _timeline(p, name, home, setup, lambda t: placed.extend(_put(p, t, [(g, note, part)], items, int(t.GetStartFrame()))))
+        if o["above"]:
+            for track, title in ((1, "Not taken"), (2, "Selects")):
+                try:
+                    tl.SetTrackName("video", track, title)
+                except Exception:
+                    pass
+        _marks(tl, placed, sets if not split and len(sets) > 1 else [])
+        paints.append(_paint(p, tl, placed, d))
         made.append(name)
         if not split:
             _remember(what, tl)      # next time new footage is added here
-    out = {"timeline": made[0], "timelines": made, "bin": home.GetName() if home else None, "clips": len(rows), "skipped": 0,
-           "sections": [] if split or len(sets) < 2 else [g[0] for g in sets], "seconds": round(sum(x[2] - x[1] for x in rows), 1)}
-    if short:
-        out["warning"] = ". ".join(short)
-    return out
+    return {"timelines": made, "bin": home.GetName() if home else None, "sets": sets, "skipped": 0, "sections": [] if split else names, "paint": paints}

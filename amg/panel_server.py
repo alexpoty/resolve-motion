@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from . import references as refs_lib
 from . import drafts
 from . import brand as bk
+from . import brief
 from . import engines
 from . import follow
 from . import footage
@@ -184,7 +185,7 @@ def installed_version() -> str:
 
 def outdated() -> bool:
     """An update was installed while this process kept running, and nothing is being worked on."""
-    return installed_version() != __version__ and not resolve_busy() and not speech.JOB["running"]
+    return installed_version() != __version__ and not resolve_busy() and not brief.busy() and not speech.JOB["running"]
 
 
 def restart() -> None:
@@ -199,7 +200,7 @@ RESTART_PAGE = b"""<!doctype html><meta charset="utf-8"><title>Resolve Motion</t
 
 def switch_project(change):
     """Run a function that changes which project is open, then load that project's client, look and chat."""
-    if resolve_busy():
+    if resolve_busy() or brief.busy():
         raise projects.ProjectError("Motion is still working on the current project. Wait for it to finish or stop it.")
     p = change()
     p = projects.active()
@@ -300,8 +301,8 @@ def start_render_all():
 # answers while no project is open
 NEEDS_PROJECT = {"/api/proxy": {"proxy": None, "running": False, "error": None, "size": [1080, 1920], "fps": 30.0},
                  "/api/drafts": {"drafts": [], "render": {}, "editable": {}}, "/api/refs": {"refs": []},
-                 "/api/titles": {"project": False}, "/api/selects": {"project": False}, "/api/media": {"error": "no project"}, "/api/file": {"error": "no project"}}
-NO_PROJECT_POST = ("/api/titles", "/api/selects", "/api/upload", "/api/chat", "/api/ref_", "/api/draft", "/api/proxy_render")
+                 "/api/titles": {"project": False}, "/api/selects": {"project": False}, "/api/brief": {"project": False}, "/api/media": {"error": "no project"}, "/api/file": {"error": "no project"}}
+NO_PROJECT_POST = ("/api/titles", "/api/selects", "/api/brief", "/api/upload", "/api/chat", "/api/ref_", "/api/draft", "/api/proxy_render")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -442,6 +443,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(f, MIME.get(os.path.splitext(f)[1].lower(), "application/octet-stream"))
         if u.path == "/api/titles":
             return self._json(titles.state())
+        if u.path == "/api/brief":
+            try:
+                return self._json({**brief.state(), "claude": load_settings()["ai"] != "off"})
+            except rb.ResolveError as e:
+                return self._json({"error": str(e)}, 400)
         if u.path == "/api/files":
             s = load_settings()
             return self._json({**intake.state(), "downloads": s["downloads_dir"] or "~/Downloads", "site": s["grab_site"]})
@@ -586,6 +592,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(e)}, 400)
         if u.path == "/api/upload":
             return self._upload(u)
+        if u.path == "/api/brief_file":
+            raw = self._body()
+            try:
+                if brief.busy():
+                    raise rb.ResolveError("Claude is still writing. Wait for it to finish or stop it.")
+                q = parse_qs(u.query)
+                if q.get("folder", [brief._folder()])[0] != brief._folder():
+                    raise rb.ResolveError("Another project is open now")
+                name = brief.add_document(q.get("name", [""])[0], raw)
+                return self._json({**brief.state(), "claude": load_settings()["ai"] != "off", "file": name})
+            except (rb.ResolveError, OSError) as e:
+                return self._json({"error": str(e)}, 400)
         try:
             data = json.loads(self._body() or b"{}")
         except json.JSONDecodeError:
@@ -664,6 +682,10 @@ class Handler(BaseHTTPRequestHandler):
         if u.path.startswith("/api/files_"):
             return self._json(*intake.handle(u.path[len("/api/files_"):], data, load_settings(), save_settings,
                                              SESSION.busy or RENDER["running"] or selects.busy() or follow.WORK["running"]))
+        if u.path.startswith("/api/brief_"):
+            s = load_settings()
+            r, code = brief.handle(u.path[len("/api/brief_"):], data, s)
+            return self._json({**r, "claude": s["ai"] != "off"}, code)
         if u.path.startswith("/api/titles"):
             return self._titles(u.path[len("/api/titles"):].strip("_"), data)
         if u.path.startswith("/api/selects_"):
@@ -796,7 +818,7 @@ class Handler(BaseHTTPRequestHandler):
     def _selects(self, what, data):
         """Selects: all local except "meaning", which asks Claude once."""
         try:
-            if what in ("find", "meaning", "topics", "tune", "build", "stage") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
+            if what in ("find", "meaning", "topics", "tune", "places", "build", "stage") and (SESSION.busy or RENDER["running"] or PROXY["running"]):
                 return self._json({"error": "Motion is still working. Wait for it to finish."}, 409)
             if what not in ("stop", "options", "targets") and selects.busy():
                 return self._json({"error": "Selects is still working. Wait for it to finish or stop it."}, 409)
@@ -816,6 +838,11 @@ class Handler(BaseHTTPRequestHandler):
                     selects.set_line(int(data["id"]), data.get("on"), data.get("take"))
             elif what == "piece":
                 selects.set_piece(int(data["clip"]), float(data["start"]), float(data["end"]), bool(data["on"]))
+            elif what == "place":
+                if "clips" in data:
+                    selects.move_clips([int(x) for x in data["clips"]], data.get("name"), data.get("cam"))
+                else:
+                    selects.set_place(int(data["id"]), data.get("name"), data.get("color"))
             elif what == "name":
                 naming.set_short_name(str(data["short"]))
             elif what == "stage":
@@ -824,10 +851,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(r)
             elif what == "local":
                 selects.choose_locally()
-            elif what in ("meaning", "tune", "topics"):
+            elif what in ("meaning", "tune", "topics", "places"):
                 s = load_settings()
                 if s["ai"] == "off":
                     return self._json({"error": "Claude is switched off. The local choice keeps working."}, 409)
+                if what == "places":
+                    selects.name_places(s)
+                    return self._json({**selects.state(), "claude": True})
                 if what == "topics":
                     selects.find_topics(s)
                     return self._json({**selects.state(), "claude": True})
